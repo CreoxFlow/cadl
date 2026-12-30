@@ -1,0 +1,27 @@
+fn main() {
+    let n = 256;
+    let total = n * n;
+    let a: vec<f32> = vec<f32>();
+    let b: vec<f32> = vec<f32>();
+    let c: vec<f32> = vec<f32>();
+    for i in 0..total {
+        a.push(to_f32((i * 17) % 100) * 0.01);
+        b.push(to_f32((i * 31) % 100) * 0.01);
+        c.push(0.0);
+    }
+    for i in 0..n {
+        let row = i * n;
+        for k in 0..n {
+            let aik = a[row + k];
+            let brow = k * n;
+            for j in 0..n {
+                c[row + j] += aik * b[brow + j];
+            }
+        }
+    }
+    let acc: f32 = 0.0;
+    for i in 0..total {
+        acc += c[i];
+    }
+    println(f"matmul={acc:.1f}");
+}

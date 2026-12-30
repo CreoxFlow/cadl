@@ -1,0 +1,7 @@
+struct Bag { items: vec<i32> }
+fn main() {
+    let v = vec<i32>();
+    let b1 = Bag { items: v };
+    let b2 = b1;
+    let n = b1.items.len;
+}

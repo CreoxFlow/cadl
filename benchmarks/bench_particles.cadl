@@ -1,0 +1,41 @@
+struct Particle {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+}
+
+fn main() {
+    let n = 100000;
+    let frames = 150;
+    let dt: f32 = 0.016;
+    let grav: f32 = -9.81;
+    arena mem(4194304) {
+        let p: soa<Particle> = soa<Particle>(n);
+        for i in 0..n {
+            let fi = to_f32(i % 1000);
+            p.x[i] = fi * 0.1;
+            p.y[i] = 10.0 + fi * 0.05;
+            p.vx[i] = 1.5;
+            p.vy[i] = 3.0;
+        }
+        for f in 0..frames {
+            for i in 0..n {
+                let vy = p.vy[i] + grav * dt;
+                let y = p.y[i] + vy * dt;
+                if y < 0.0 {
+                    y = 0.0;
+                    vy = -vy * 0.75;
+                }
+                p.x[i] += p.vx[i] * dt;
+                p.y[i] = y;
+                p.vy[i] = vy;
+            }
+        }
+        let acc: f32 = 0.0;
+        for i in 0..n {
+            acc += p.x[i] + p.y[i];
+        }
+        println(f"particles={acc:.1f}");
+    }
+}

@@ -138,7 +138,7 @@
       "patterns": [
         {
           "name": "keyword.control.cadl",
-          "match": "\\b(if|else|match|for|parallel_for|in|while|break|continue|return|defer|import|from|use|as)\\b"
+          "match": "\\b(if|else|match|for|parallel_for|in|while|break|continue|return|defer|import|with|link|move|from|use|as)\\b"
         },
         {
           "name": "storage.modifier.cadl",

@@ -1,0 +1,18 @@
+// Edit speed or color below and save while running:
+//   cadlc watch --hot demo_3d_hot_logic.cadl --host demo_3d_hot_host.cadl
+import c <math.h> link "m";
+
+pub fn tick_3d(state: ptr, dt: f32) -> i32 {
+    let angle = hot_state_get_f32(state, 0) + 1.4 * dt;
+    let t = hot_state_get_f32(state, 1) + dt;
+    let bob = sinf(t * 2.5) * 0.45 + 1.2;
+    let ticks = hot_state_get_i32(state, 3) + 1;
+
+    hot_state_set_f32(state, 0, angle);
+    hot_state_set_f32(state, 1, t);
+    hot_state_set_f32(state, 2, bob);
+    hot_state_set_i32(state, 3, ticks);
+    // Try changing this hex color (e.g. 0x00E5FF -> 0xFF4488) and saving!
+    hot_state_set_i32(state, 4, 0x00E5FF);
+    return ticks;
+}

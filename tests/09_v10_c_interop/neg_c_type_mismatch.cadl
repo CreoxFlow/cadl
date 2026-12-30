@@ -1,0 +1,5 @@
+import c "c_math.h";
+fn main() {
+    let x = cvec2_dot("wrong", CVec2 { x: 1.0, y: 2.0 });
+    println(x);
+}

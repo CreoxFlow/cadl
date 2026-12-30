@@ -1,0 +1,5 @@
+fn main() {
+    let mut v = vec<i32>();
+    v.free();
+    v.push(1);
+}

@@ -38,3 +38,50 @@ Anchors `0..8`: `0` TL, `1` TC, `2` TR, `3` ML, `4` MC, `5` MR, `6` BL, `7` BC, 
 - `gl_hud_crosshair(size, gap, thickness, rgb)`
 - `gl_hud_minimap_begin(anchor, ox, oy, size, world_radius, px, pz, player_yaw)` + `gl_hud_minimap_blip(wx, wz, rgb, size)`
 - `gl_hud_text_anchored(anchor, ox, oy, scale, rgb, text)`
+
+
+## Skinned Skeletal glTF/GLB Animation (v10.0.0)
+
+CADL's built-in glTF 2.0 / GLB loader supports full CPU linear-blend skinning:
+
+- Parses `JOINTS_0`, `WEIGHTS_0`, `skins`, and `MAT4` `inverseBindMatrices`.
+- Evaluates hierarchical joint transforms per frame with smooth keyframe interpolation.
+- See `examples/08_skinned_gltf_raycast_ui/demo_v104_3d_ui_raycast.cadl` for a complete interactive example.
+
+## 3D Raycast Picking
+
+Pick 3D scene objects directly from screen coordinates or explicit world rays:
+
+- `ray_from_screen(mx, my)` — unprojects screen pixel coordinates through the active 3D camera.
+- `ray_set(ox, oy, oz, dx, dy, dz)` — sets an explicit world-space ray.
+- `ray_hit_sphere(cx, cy, cz, radius)` — returns hit distance (`>= 0.0`) or `-1.0` on miss.
+- `ray_hit_aabb(minx, miny, minz, maxx, maxy, maxz)` — axis-aligned bounding box intersection.
+- `ray_hit_terrain(max_dist)` — ray-marched heightfield terrain intersection.
+
+## Immediate-Mode UI Widgets
+
+Overlay interactive debug panels, editors, or game menus directly over the 3D viewport:
+
+```cadl
+ui_begin();
+ui_panel(16, 16, 260, 200, "Inspector");
+ui_label(28, 48, "Animation Speed");
+speed = ui_slider(28, 72, 220, "Speed", speed, 0.0, 3.0);
+wireframe = ui_checkbox(28, 112, "Wireframe", wireframe);
+if ui_button(28, 152, 120, 32, "Reset") {
+    speed = 1.0;
+}
+ui_end();
+```
+
+Use `ui_wants_mouse()` to prevent 3D camera/raycast clicks from firing while interacting with UI controls.
+
+## Live 3D Hot-Reload
+
+Split your app into a host (`demo_3d_hot_host.cadl`) and a reloadable logic module (`demo_3d_hot_logic.cadl`), then run:
+
+```bash
+cadlc watch demo_3d_hot_logic.cadl --hot --host demo_3d_hot_host.cadl
+```
+
+Every save recompiles the shared library in ~55 ms and swaps it into the running 3D window while preserving live state via `hot_state_*`.

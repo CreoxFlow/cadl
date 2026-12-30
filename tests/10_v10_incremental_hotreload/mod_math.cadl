@@ -1,0 +1,14 @@
+pub fn fib_iter(n: i32) -> i32 {
+    let a = 0;
+    let b = 1;
+    for i in 0..n {
+        let tmp = a + b;
+        a = b;
+        b = tmp;
+    }
+    return a;
+}
+
+pub fn dot3(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32) -> f32 {
+    return ax * bx + ay * by + az * bz;
+}

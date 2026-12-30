@@ -1,0 +1,5 @@
+fn main() {
+    let ch = chan<i32>(4);
+    ch.close();
+    ch.send(10);
+}

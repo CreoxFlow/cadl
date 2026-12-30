@@ -1,0 +1,52 @@
+fn main() {
+    let lib_path = "./libhot_logic.so";
+    if file_exists("hot_logic.dll") {
+        lib_path = "hot_logic.dll";
+    }
+
+    let lib = hot_open(lib_path);
+    assert(hot_version(lib) == 1, "initial hot_version == 1");
+    assert(hot_call_i32(lib, "get_magic", 10) == 110, "v1 get_magic(10) == 110");
+
+    let state = hot_state_alloc(8);
+    hot_call_state(lib, "tick", state, 0.5);
+    hot_call_state(lib, "tick", state, 0.5);
+    let t3 = hot_call_state(lib, "tick", state, 0.5);
+    assert(t3 == 3, "v1 ticks == 3");
+    assert(hot_state_get_i32(state, 1) == 30, "v1 score == 30");
+    let x1 = hot_state_get_f32(state, 2);
+    assert(x1 > 1.49 && x1 < 1.51, "v1 x == 1.5");
+    println("  [PASS] hot_open v1 + 3 ticks (ticks=3, score=30, x=1.5)");
+
+    // Signal external watcher/test-runner to swap DLL/SO to v2 while we stay alive!
+    file_write(".hot_ready_v1", "ready");
+
+    let reloaded = false;
+    let start_ms = clock_ms();
+    while !reloaded {
+        if hot_reload(lib) {
+            reloaded = true;
+        } else {
+            if clock_ms() - start_ms > 10000.0 {
+                panic("Timed out waiting for live hot-reload swap to v2");
+            }
+            sleep_ms(20);
+        }
+    }
+
+    assert(hot_version(lib) == 2, "hot_version incremented to 2");
+    assert(hot_call_i32(lib, "get_magic", 10) == 210, "v2 get_magic(10) == 210");
+
+    // Continue ticking the EXACT SAME live state pointer with v2 logic!
+    hot_call_state(lib, "tick", state, 0.5);
+    let t5 = hot_call_state(lib, "tick", state, 0.5);
+    assert(t5 == 5, "state preserved: ticks continued 3 -> 5");
+    assert(hot_state_get_i32(state, 1) == 230, "state preserved: score 30 -> 230");
+    let x2 = hot_state_get_f32(state, 2);
+    assert(x2 > 11.49 && x2 < 11.51, "state preserved: x 1.5 -> 11.5");
+    println("  [PASS] live hot_reload v1 -> v2 preserved state (ticks=5, score=230, x=11.5)");
+
+    hot_state_free(state);
+    hot_close(lib);
+    println("ALL CADL 10.3.0 LIVE HOT-RELOAD TESTS PASSED!");
+}

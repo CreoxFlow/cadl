@@ -38,3 +38,29 @@ for idx, val in items {
 ## Resource Cleanup & Generics
 - `defer { ... }` runs deterministically on scope exit, early `return`, `break 'label`, and `?` propagation.
 - Supports generic functions/structs, `impl` blocks, `trait`/`interface` + `dyn Trait` dispatch, and closures (`|x| x * 2`).
+
+
+## Compile-Time Ownership & Move Safety (v10.0.0)
+
+CADL v10 enforces memory and resource safety statically with zero lifetime annotations:
+
+- **Move semantics**: Assigning or passing owned heap containers (`vec<T>`, `map<K, V>`, owned structs) transfers ownership cleanly. Reading a moved binding triggers a compile-time error with a clear source span.
+- **Branch & loop safety**: Conditional moves (`if` without matching reassignment) and moving an outer owned variable inside a loop are caught before codegen.
+- **Resource lifecycle checks**: `free` use-after-free, double-free, `defer` double-free, double `join` on `task<T>`, and sending to a closed `chan<T>` are all rejected at compile time.
+
+## Automatic C99 Header Interop (`import c`)
+
+Call any C99 library directly without hand-writing `extern "C"` glue:
+
+```cadl
+import c "c_math.h" as cm;
+import c "c_extra.h" with "c_extra_impl.c" as ce;
+import c <math.h> link "m";
+
+fn main() {
+    let v: cm.CVec2 = cm.CVec2 { x: 3.0, y: 4.0 };
+    println(f"length = {cm.cvec2_len(v):.2f}");
+}
+```
+
+- Automatically discovers nested `#include` headers, extracts `typedef`/`struct`/`enum`/function prototypes, auto-links companion `.c` files, and hashes C dependencies into the incremental build cache.

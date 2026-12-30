@@ -167,6 +167,10 @@ class ImportDecl:
     line: int
     alias: Optional[str] = None
     namespaced: bool = False
+    is_c_import: bool = False
+    is_c_system: bool = False
+    c_links: List[str] = field(default_factory=list)
+    c_sources: List[str] = field(default_factory=list)
 
 @dataclass
 class FromImportDecl:
@@ -191,6 +195,8 @@ class EnumDecl:
     line: int
     payloads: Dict[str, List[str]] = field(default_factory=dict)
     is_pub: bool = False
+    is_c_import: bool = False
+    c_is_typedef: bool = False
 
     def is_tagged(self) -> bool:
         return any(bool(ts) for ts in self.payloads.values())
@@ -204,6 +210,8 @@ class StructDecl:
     type_params: List[str] = field(default_factory=list)
     type_bounds: Dict[str, List[str]] = field(default_factory=dict)
     is_pub: bool = False
+    is_c_import: bool = False
+    c_is_typedef: bool = False
 
 @dataclass
 class Param:
@@ -248,6 +256,7 @@ class ExternFnDecl:
     abi: str
     filename: str
     line: int
+    is_c_import: bool = False
 
 @dataclass
 class FnDecl:
@@ -707,6 +716,53 @@ class Parser:
 
     def parse_import(self) -> ImportDecl:
         tok = self.expect("IMPORT")
+        # CADL v10.2.0: Automatic C header interop:
+        #   import c "my_lib.h" [as alias] [with "impl.c"] [link "m"];
+        #   import c <math.h> [as cmath] [link "m"];
+        if (
+            self.peek().kind == "IDENT"
+            and self.peek().value == "c"
+            and self.peek(1).kind in ("STRING", "LT")
+        ):
+            self.advance()  # consume contextual 'c'
+            is_sys = False
+            if self.peek().kind == "STRING":
+                raw = self.advance().value[1:-1]
+                if raw.startswith("<") and raw.endswith(">"):
+                    raw = raw[1:-1].strip()
+                    is_sys = True
+            else:
+                self.expect("LT")
+                parts: List[str] = []
+                while self.peek().kind not in ("GT", "EOF"):
+                    parts.append(self.advance().value)
+                self.expect("GT", "Expected '>' to close system C header path")
+                raw = "".join(parts).strip()
+                is_sys = True
+            alias: Optional[str] = None
+            c_links: List[str] = []
+            c_sources: List[str] = []
+            while True:
+                if self.match("AS"):
+                    alias = self.expect("IDENT", "Expected alias identifier after 'as'").value
+                elif self.peek().kind == "IDENT" and self.peek().value == "link":
+                    self.advance()
+                    lib_tok = self.expect("STRING", "Expected library name string after 'link'")
+                    c_links.append(lib_tok.value[1:-1])
+                elif self.peek().kind == "IDENT" and self.peek().value == "with":
+                    self.advance()
+                    src_tok = self.expect("STRING", "Expected C source file path string after 'with'")
+                    c_sources.append(src_tok.value[1:-1])
+                else:
+                    break
+            self.match("SEMI")
+            return ImportDecl(
+                raw, tok.filename, tok.line,
+                alias=alias, namespaced=bool(alias),
+                is_c_import=True, is_c_system=is_sys,
+                c_links=c_links, c_sources=c_sources,
+            )
+
         is_str = False
         if self.peek().kind == "STRING":
             raw = self.advance().value[1:-1]
@@ -2985,10 +3041,765 @@ def _rewrite_module_ast(
             m.ret_type = rw_t(m.ret_type, m.filename, m.line)
             m.body = rw_block(m.body, {p.name for p in m.params})
 
+
+# =====================================================================
+# CADL v10.2.0: Automatic C Header Interop (`import c "header.h"`)
+# =====================================================================
+
+_LAST_C_IMPORTS: Dict[str, List] = {
+    "headers": [],       # list of (header_spec: str, is_system: bool)
+    "include_dirs": [],  # list of abs directory paths for -I
+    "link_libs": [],     # list of -l<lib> flags
+    "c_sources": [],     # list of abs .c file paths to compile & link
+    "header_files": [],  # list of abs .h file paths for build cache hashing
+}
+
+
+def _reset_c_imports() -> None:
+    _LAST_C_IMPORTS["headers"] = []
+    _LAST_C_IMPORTS["include_dirs"] = []
+    _LAST_C_IMPORTS["link_libs"] = []
+    _LAST_C_IMPORTS["c_sources"] = []
+    _LAST_C_IMPORTS["header_files"] = []
+
+
+def _c_add_unique(lst: list, item) -> None:
+    if item not in lst:
+        lst.append(item)
+
+
+# Curated C99 standard header signatures so `import c "<math.h>"` etc. work identically
+# across Windows MinGW-w64, Linux GCC, and macOS Clang without macro noise.
+_C_STD_HEADERS: Dict[str, Dict[str, object]] = {
+    "math.h": {
+        "consts": [
+            ("M_PI", "f64", 3.14159265358979323846),
+            ("M_E", "f64", 2.71828182845904523536),
+            ("M_SQRT2", "f64", 1.41421356237309504880),
+        ],
+        "funcs": [
+            ("sin", [("x", "f64")], "f64"),
+            ("cos", [("x", "f64")], "f64"),
+            ("tan", [("x", "f64")], "f64"),
+            ("asin", [("x", "f64")], "f64"),
+            ("acos", [("x", "f64")], "f64"),
+            ("atan", [("x", "f64")], "f64"),
+            ("atan2", [("y", "f64"), ("x", "f64")], "f64"),
+            ("sinh", [("x", "f64")], "f64"),
+            ("cosh", [("x", "f64")], "f64"),
+            ("tanh", [("x", "f64")], "f64"),
+            ("sqrt", [("x", "f64")], "f64"),
+            ("cbrt", [("x", "f64")], "f64"),
+            ("pow", [("x", "f64"), ("y", "f64")], "f64"),
+            ("exp", [("x", "f64")], "f64"),
+            ("log", [("x", "f64")], "f64"),
+            ("log10", [("x", "f64")], "f64"),
+            ("log2", [("x", "f64")], "f64"),
+            ("fabs", [("x", "f64")], "f64"),
+            ("floor", [("x", "f64")], "f64"),
+            ("ceil", [("x", "f64")], "f64"),
+            ("round", [("x", "f64")], "f64"),
+            ("trunc", [("x", "f64")], "f64"),
+            ("fmod", [("x", "f64"), ("y", "f64")], "f64"),
+            ("hypot", [("x", "f64"), ("y", "f64")], "f64"),
+            ("fmin", [("x", "f64"), ("y", "f64")], "f64"),
+            ("fmax", [("x", "f64"), ("y", "f64")], "f64"),
+            ("sinf", [("x", "f32")], "f32"),
+            ("cosf", [("x", "f32")], "f32"),
+            ("sqrtf", [("x", "f32")], "f32"),
+            ("powf", [("x", "f32"), ("y", "f32")], "f32"),
+            ("fabsf", [("x", "f32")], "f32"),
+            ("floorf", [("x", "f32")], "f32"),
+            ("ceilf", [("x", "f32")], "f32"),
+            ("hypotf", [("x", "f32"), ("y", "f32")], "f32"),
+        ],
+    },
+    "string.h": {
+        "consts": [],
+        "funcs": [
+            ("strlen", [("s", "str")], "i64"),
+            ("strcmp", [("a", "str"), ("b", "str")], "i32"),
+            ("strncmp", [("a", "str"), ("b", "str"), ("n", "i64")], "i32"),
+            ("memcmp", [("a", "ptr"), ("b", "ptr"), ("n", "i64")], "i32"),
+            ("memcpy", [("dst", "ptr"), ("src", "ptr"), ("n", "i64")], "ptr"),
+            ("memset", [("dst", "ptr"), ("val", "i32"), ("n", "i64")], "ptr"),
+        ],
+    },
+    "stdlib.h": {
+        "consts": [],
+        "funcs": [
+            ("atoi", [("s", "str")], "i32"),
+            ("atof", [("s", "str")], "f64"),
+            ("abs", [("x", "i32")], "i32"),
+            ("malloc", [("size", "i64")], "ptr"),
+            ("calloc", [("count", "i64"), ("size", "i64")], "ptr"),
+            ("realloc", [("p", "ptr"), ("size", "i64")], "ptr"),
+            ("free", [("p", "ptr")], "void"),
+        ],
+    },
+    "ctype.h": {
+        "consts": [],
+        "funcs": [
+            ("isalpha", [("c", "i32")], "i32"),
+            ("isdigit", [("c", "i32")], "i32"),
+            ("isalnum", [("c", "i32")], "i32"),
+            ("isspace", [("c", "i32")], "i32"),
+            ("isupper", [("c", "i32")], "i32"),
+            ("islower", [("c", "i32")], "i32"),
+            ("toupper", [("c", "i32")], "i32"),
+            ("tolower", [("c", "i32")], "i32"),
+        ],
+    },
+    "stdio.h": {
+        "consts": [],
+        "funcs": [
+            ("puts", [("s", "str")], "i32"),
+            ("putchar", [("c", "i32")], "i32"),
+            ("remove", [("path", "str")], "i32"),
+            ("rename", [("old_path", "str"), ("new_path", "str")], "i32"),
+        ],
+    },
+}
+
+
+def _strip_c_comments(text: str) -> str:
+    """Strip C /* ... */ and // ... comments while preserving string/char literals."""
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c2 = text[i]
+                out.append(c2)
+                if c2 == "\\" and i + 1 < n:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c2 == quote:
+                    break
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _strip_c_balanced_attr(text: str, kw: str) -> str:
+    """Remove __attribute__((...)) or __declspec(...) cleanly."""
+    idx = 0
+    res: List[str] = []
+    while True:
+        pos = text.find(kw, idx)
+        if pos == -1:
+            res.append(text[idx:])
+            break
+        res.append(text[idx:pos])
+        j = pos + len(kw)
+        while j < len(text) and text[j].isspace():
+            j += 1
+        if j < len(text) and text[j] == "(":
+            depth = 0
+            while j < len(text):
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+        idx = j
+    return "".join(res)
+
+
+def _map_c_type(
+    raw_type: str,
+    typedef_map: Dict[str, str],
+    known_structs: Set[str],
+    known_enums: Set[str],
+) -> Optional[str]:
+    """Map a C99 type specifier string to a CADL type name, or None if unsupported."""
+    t = raw_type.strip()
+    if not t:
+        return None
+    # Strip qualifiers & storage specifiers
+    t = re.sub(r"\b(static|extern|inline|__inline__|__inline|register|volatile|restrict|__restrict__|__restrict|__cdecl|__stdcall|__fastcall)\b", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t:
+        return None
+
+    # Pointer types
+    star_count = t.count("*")
+    if star_count > 0:
+        base = t.replace("*", " ")
+        base_no_const = re.sub(r"\bconst\b", " ", base)
+        base_no_const = re.sub(r"\s+", " ", base_no_const).strip()
+        # `const char *` or `char *` (single indirection) -> CADL `str`
+        if star_count == 1 and base_no_const == "char":
+            return "str"
+        return "ptr"
+
+    # Non-pointer: remove const
+    t = re.sub(r"\bconst\b", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+
+    # Unwrap `struct Name` / `enum Name`
+    if t.startswith("struct "):
+        sname = t[7:].strip()
+        if sname in known_structs:
+            return sname
+        return None
+    if t.startswith("enum "):
+        ename = t[5:].strip()
+        if ename in known_enums:
+            return ename
+        return "i32"
+
+    # Resolve typedef chains iteratively
+    seen_td: Set[str] = set()
+    while t in typedef_map and t not in seen_td:
+        seen_td.add(t)
+        t = typedef_map[t]
+        if t in ("i32", "i64", "f32", "f64", "bool", "str", "ptr", "void"):
+            return t
+        if t in known_structs or t in known_enums:
+            return t
+
+    if t in known_structs or t in known_enums:
+        return t
+
+    # Primitive C99 types
+    if t == "void":
+        return "void"
+    if t in ("bool", "_Bool"):
+        return "bool"
+    if t == "float":
+        return "f32"
+    if t in ("double", "long double"):
+        return "f64"
+    if t in (
+        "int64_t", "uint64_t", "long long", "long long int",
+        "signed long long", "signed long long int",
+        "unsigned long long", "unsigned long long int",
+        "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
+        "intmax_t", "uintmax_t",
+    ):
+        return "i64"
+    if t in (
+        "int", "signed", "signed int", "unsigned", "unsigned int",
+        "int32_t", "uint32_t", "int16_t", "uint16_t", "int8_t", "uint8_t",
+        "short", "short int", "signed short", "signed short int",
+        "unsigned short", "unsigned short int",
+        "char", "signed char", "unsigned char",
+        "long", "long int", "signed long", "signed long int",
+        "unsigned long", "unsigned long int",
+    ):
+        return "i32"
+    return None
+
+
+def _split_c_top_level(text: str, sep: str = ",") -> List[str]:
+    """Split a C string on `sep` at paren/brace/bracket depth 0."""
+    parts: List[str] = []
+    cur: List[str] = []
+    depth = 0
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+            cur.append(ch)
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+        elif ch == sep and depth == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _parse_c_param_or_field(
+    decl: str,
+    typedef_map: Dict[str, str],
+    known_structs: Set[str],
+    known_enums: Set[str],
+    default_name: str,
+) -> Optional[Tuple[str, str]]:
+    """Parse a single C parameter or field declarator into (name, cadl_type)."""
+    d = decl.strip()
+    if not d or d == "void" or d == "...":
+        return None
+    # Reject function pointers and array fields for now
+    if "(" in d or "[" in d or ":" in d:
+        return None
+    # Split off trailing identifier name, keeping any `*` attached to type
+    m = re.match(r"^(.*?[\s*])([A-Za-z_][A-Za-z0-9_]*)$", d)
+    if m:
+        raw_t = m.group(1).strip()
+        name = m.group(2).strip()
+        ct = _map_c_type(raw_t, typedef_map, known_structs, known_enums)
+        if ct is not None:
+            return (name, ct)
+    # Unnamed parameter (e.g. `int`, `const char *`)
+    ct_only = _map_c_type(d, typedef_map, known_structs, known_enums)
+    if ct_only is not None:
+        return (default_name, ct_only)
+    return None
+
+
+def _parse_c_header_text(
+    raw_text: str,
+    header_display: str,
+    typedef_map: Dict[str, str],
+    known_structs: Set[str],
+    known_enums: Set[str],
+    out_enums: List[EnumDecl],
+    out_structs: List[StructDecl],
+    out_externs: List[ExternFnDecl],
+    out_consts: List[ConstDecl],
+    out_aliases: List[TypeAliasDecl],
+    seen_names: Dict[str, Set[str]],
+) -> List[str]:
+    """Parse C99 header source text, populating AST lists and returning local #include paths."""
+    cleaned = _strip_c_comments(raw_text)
+    # Join backslash-continued lines
+    cleaned = re.sub(r"\\\r?\n", " ", cleaned)
+
+    local_includes: List[str] = []
+    non_pp_lines: List[str] = []
+
+    for line_no, raw_line in enumerate(cleaned.splitlines(), 1):
+        s = raw_line.strip()
+        if s.startswith("#"):
+            # Local #include "other.h"
+            m_inc = re.match(r'^#\s*include\s*"([^"]+)"', s)
+            if m_inc:
+                local_includes.append(m_inc.group(1))
+                continue
+            # #define NAME VALUE (object-like macro only: no `(` immediately after NAME)
+            m_def = re.match(r"^#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(.*))?$", s)
+            if m_def:
+                dname = m_def.group(1)
+                dval = (m_def.group(2) or "").strip()
+                # Skip function-like macros (where original line had `NAME(`)
+                if re.match(rf"^#\s*define\s+{re.escape(dname)}\(", s):
+                    continue
+                if not dval or dname in seen_names["consts"]:
+                    continue
+                # Strip outer parens e.g. (-1), (9.81f)
+                inner = dval
+                while inner.startswith("(") and inner.endswith(")"):
+                    depth = 0
+                    balanced = True
+                    for idx_c, ch_c in enumerate(inner):
+                        if ch_c == "(":
+                            depth += 1
+                        elif ch_c == ")":
+                            depth -= 1
+                            if depth == 0 and idx_c < len(inner) - 1:
+                                balanced = False
+                                break
+                    if balanced:
+                        inner = inner[1:-1].strip()
+                    else:
+                        break
+                # String literal
+                m_str = re.match(r'^"((?:[^"\\]|\\.)*)"$', inner)
+                if m_str:
+                    out_consts.append(ConstDecl(dname, "str", StrLit(inner, header_display, line_no), header_display, line_no, is_pub=True))
+                    seen_names["consts"].add(dname)
+                    continue
+                # Integer literal (decimal or hex)
+                m_int = re.match(r"^([+-]?(?:0[xX][0-9a-fA-F]+|\d+))([uUlL]*)$", inner)
+                if m_int:
+                    num_str, suf = m_int.group(1), m_int.group(2).lower()
+                    iv = int(num_str, 0)
+                    ctype = "i64" if ("ll" in suf or iv > 2147483647 or iv < -2147483648) else "i32"
+                    out_consts.append(ConstDecl(dname, ctype, IntLit(iv, header_display, line_no), header_display, line_no, is_pub=True))
+                    seen_names["consts"].add(dname)
+                    continue
+                # Float literal
+                m_flt = re.match(r"^([+-]?(?:\d+\.\d*|\.\d+|\d+[eE][+-]?\d+)(?:[eE][+-]?\d+)?)([fFlL]?)$", inner)
+                if m_flt:
+                    fv = float(m_flt.group(1))
+                    suf = m_flt.group(2).lower()
+                    ctype = "f32" if suf == "f" else "f64"
+                    out_consts.append(ConstDecl(dname, ctype, FloatLit(fv, header_display, line_no), header_display, line_no, is_pub=True))
+                    seen_names["consts"].add(dname)
+                    continue
+            continue
+        non_pp_lines.append(raw_line)
+
+    body = "\n".join(non_pp_lines)
+    # Strip extern "C" { ... } wrappers
+    body = re.sub(r'extern\s+"C"\s*\{', "", body)
+    # Strip GCC/MSVC attributes
+    body = _strip_c_balanced_attr(body, "__attribute__")
+    body = _strip_c_balanced_attr(body, "__declspec")
+
+    # Walk top-level C declarations statement-by-statement
+    i = 0
+    n = len(body)
+    line_num = 1
+    while i < n:
+        # Skip whitespace and stray semicolons/closing braces (from extern "C" })
+        while i < n and body[i] in " \t\r\n;}":
+            if body[i] == "\n":
+                line_num += 1
+            i += 1
+        if i >= n:
+            break
+
+        decl_line = line_num
+        start = i
+        brace_depth = 0
+        saw_brace = False
+        while i < n:
+            ch = body[i]
+            if ch == "\n":
+                line_num += 1
+            elif ch == "{":
+                brace_depth += 1
+                saw_brace = True
+            elif ch == "}":
+                brace_depth -= 1
+                if brace_depth <= 0:
+                    brace_depth = 0
+                    i += 1
+                    # For `typedef struct { ... } Name;` or `struct Foo { ... };`, consume up to `;`
+                    # For `static inline int fn(...) { ... }`, stop right after `}`
+                    head_so_far = body[start:i].lstrip()
+                    if re.match(r"^(?:typedef\s+)?(?:struct|enum|union)\b", head_so_far):
+                        while i < n and body[i] != ";":
+                            if body[i] == "\n":
+                                line_num += 1
+                            i += 1
+                        if i < n and body[i] == ";":
+                            i += 1
+                    break
+            elif ch == ";" and brace_depth == 0:
+                i += 1
+                break
+            i += 1
+
+        stmt = body[start:i].strip()
+        if not stmt:
+            continue
+
+        # 1. Enum declaration: `typedef enum [Tag] { ... } Name;` or `enum [Tag] { ... };`
+        m_enum = re.match(
+            r"^(typedef\s+)?enum(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{(.*)\}\s*([A-Za-z_][A-Za-z0-9_]*)?\s*;$",
+            stmt, re.S,
+        )
+        if m_enum:
+            is_td = bool(m_enum.group(1))
+            tag_name = m_enum.group(2)
+            inner_e = m_enum.group(3)
+            td_name = m_enum.group(4)
+            ename = td_name or tag_name
+            variants: List[str] = []
+            anon_vals: List[Tuple[str, int]] = []
+            cur_val = 0
+            for item in _split_c_top_level(inner_e, ","):
+                item = item.strip()
+                if not item:
+                    continue
+                if "=" in item:
+                    vname, vexpr = item.split("=", 1)
+                    vname = vname.strip()
+                    vexpr = vexpr.strip()
+                    try:
+                        cur_val = int(vexpr, 0)
+                    except ValueError:
+                        pass
+                else:
+                    vname = item
+                if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", vname):
+                    variants.append(vname)
+                    anon_vals.append((vname, cur_val))
+                    cur_val += 1
+            if ename:
+                if ename not in seen_names["enums"]:
+                    out_enums.append(EnumDecl(
+                        ename, variants, header_display, decl_line,
+                        is_pub=True, is_c_import=True, c_is_typedef=is_td,
+                    ))
+                    seen_names["enums"].add(ename)
+                    known_enums.add(ename)
+                if tag_name and td_name and tag_name != td_name:
+                    typedef_map[tag_name] = td_name
+            else:
+                # Anonymous enum -> expose enumerators as i32 constants
+                for vname, iv in anon_vals:
+                    if vname not in seen_names["consts"]:
+                        out_consts.append(ConstDecl(
+                            vname, "i32", IntLit(iv, header_display, decl_line),
+                            header_display, decl_line, is_pub=True,
+                        ))
+                        seen_names["consts"].add(vname)
+            continue
+
+        # 2. Struct declaration: `typedef struct [Tag] { ... } Name;` or `struct Name { ... };`
+        m_struct = re.match(
+            r"^(typedef\s+)?struct(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\s*\{(.*)\}\s*([A-Za-z_][A-Za-z0-9_]*)?\s*;$",
+            stmt, re.S,
+        )
+        if m_struct:
+            is_td = bool(m_struct.group(1))
+            tag_name = m_struct.group(2)
+            inner_s = m_struct.group(3)
+            td_name = m_struct.group(4)
+            sname = td_name or tag_name
+            if sname and sname not in seen_names["structs"]:
+                known_structs.add(sname)
+                fields: List[Tuple[str, str]] = []
+                for fstmt in inner_s.split(";"):
+                    fstmt = fstmt.strip()
+                    if not fstmt:
+                        continue
+                    # Handle multi-declarator fields: `float x, y;` or `int *a, *b;`
+                    parts = _split_c_top_level(fstmt, ",")
+                    if len(parts) == 1:
+                        pf = _parse_c_param_or_field(parts[0], typedef_map, known_structs, known_enums, "")
+                        if pf and pf[0]:
+                            fields.append(pf)
+                    else:
+                        first_m = re.match(r"^(.*?[\s*])([A-Za-z_][A-Za-z0-9_]*)$", parts[0].strip())
+                        if first_m:
+                            base_t = first_m.group(1).strip()
+                            base_no_star = base_t.rstrip("*").strip()
+                            pf0 = _parse_c_param_or_field(parts[0], typedef_map, known_structs, known_enums, "")
+                            if pf0 and pf0[0]:
+                                fields.append(pf0)
+                            for extra_p in parts[1:]:
+                                extra_p = extra_p.strip()
+                                combined = f"{base_no_star} {extra_p}"
+                                pfe = _parse_c_param_or_field(combined, typedef_map, known_structs, known_enums, "")
+                                if pfe and pfe[0]:
+                                    fields.append(pfe)
+                out_structs.append(StructDecl(
+                    sname, fields, header_display, decl_line,
+                    is_pub=True, is_c_import=True, c_is_typedef=is_td,
+                ))
+                seen_names["structs"].add(sname)
+                if tag_name and td_name and tag_name != td_name:
+                    typedef_map[tag_name] = td_name
+            continue
+
+        # 3. Simple typedef: `typedef <existing_type> <AliasName>;`
+        if stmt.startswith("typedef ") and stmt.endswith(";") and "{" not in stmt:
+            inner_td = stmt[len("typedef "):-1].strip()
+            # Skip function pointer typedefs
+            if "(" not in inner_td and "[" not in inner_td:
+                m_td = re.match(r"^(.*?[\s*])([A-Za-z_][A-Za-z0-9_]*)$", inner_td)
+                if m_td:
+                    raw_base = m_td.group(1).strip()
+                    alias_name = m_td.group(2).strip()
+                    mapped = _map_c_type(raw_base, typedef_map, known_structs, known_enums)
+                    # Handle opaque struct forward typedef: `typedef struct Foo Foo;`
+                    if mapped is None and raw_base.startswith("struct "):
+                        mapped = "ptr"
+                    if mapped is not None and mapped != alias_name:
+                        typedef_map[alias_name] = mapped
+                        if alias_name not in seen_names["aliases"] and alias_name not in known_structs and alias_name not in known_enums:
+                            out_aliases.append(TypeAliasDecl(alias_name, mapped, header_display, decl_line, is_pub=True))
+                            seen_names["aliases"].add(alias_name)
+            continue
+
+        # 4. Function prototype or `static inline` function definition
+        # Strip `{ ... }` body if present
+        sig_text = stmt
+        if "{" in sig_text:
+            sig_text = sig_text[:sig_text.find("{")].strip()
+        else:
+            sig_text = sig_text.rstrip(";").strip()
+        m_fn = re.match(r"^(.*?[\s*])([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)$", sig_text, re.S)
+        if m_fn:
+            raw_ret = m_fn.group(1).strip()
+            fn_name = m_fn.group(2).strip()
+            raw_params = m_fn.group(3).strip()
+            if fn_name in ("if", "while", "for", "switch", "return", "sizeof"):
+                continue
+            if fn_name in seen_names["externs"]:
+                continue
+            cadl_ret = _map_c_type(raw_ret, typedef_map, known_structs, known_enums)
+            if cadl_ret is None:
+                continue
+            params_list: List[Param] = []
+            ok = True
+            if raw_params and raw_params != "void":
+                for pidx, pdecl in enumerate(_split_c_top_level(raw_params, ",")):
+                    if pdecl.strip() == "...":
+                        ok = False
+                        break
+                    pp = _parse_c_param_or_field(pdecl, typedef_map, known_structs, known_enums, f"arg{pidx}")
+                    if pp is None:
+                        ok = False
+                        break
+                    params_list.append(Param(pp[0], pp[1]))
+            if ok:
+                out_externs.append(ExternFnDecl(
+                    fn_name, params_list, cadl_ret, "C", header_display, decl_line, is_c_import=True,
+                ))
+                seen_names["externs"].add(fn_name)
+
+    return local_includes
+
+
+def _load_c_import(
+    imp: ImportDecl,
+    base_dir: str,
+    visited_c_headers: Set[str],
+    shared_typedefs: Dict[str, str],
+    shared_structs: Set[str],
+    shared_enums: Set[str],
+    seen_names: Dict[str, Set[str]],
+) -> Tuple[List[EnumDecl], List[StructDecl], List[ExternFnDecl], List[ConstDecl], List[TypeAliasDecl]]:
+    """Resolve and parse a C header (and any recursively included local headers)."""
+    out_enums: List[EnumDecl] = []
+    out_structs: List[StructDecl] = []
+    out_externs: List[ExternFnDecl] = []
+    out_consts: List[ConstDecl] = []
+    out_aliases: List[TypeAliasDecl] = []
+
+    # Register explicit `link "lib"` flags
+    for lib in imp.c_links:
+        flag = lib if lib.startswith("-") else f"-l{lib}"
+        _c_add_unique(_LAST_C_IMPORTS["link_libs"], flag)
+
+    # Register explicit `with "file.c"` sources
+    for csrc in imp.c_sources:
+        abs_c = os.path.abspath(os.path.join(base_dir, csrc))
+        if not os.path.isfile(abs_c):
+            raise CadlError(
+                f"Cannot find C source file '{csrc}' specified in 'with' clause",
+                imp.filename, imp.line,
+                f"Expected file at: {abs_c}",
+            )
+        _c_add_unique(_LAST_C_IMPORTS["c_sources"], abs_c)
+
+    if imp.is_c_system:
+        _c_add_unique(_LAST_C_IMPORTS["headers"], (imp.target, True))
+        if imp.target in _C_STD_HEADERS:
+            spec = _C_STD_HEADERS[imp.target]
+            for cname, ctype, cval in spec["consts"]:  # type: ignore[index]
+                if cname not in seen_names["consts"]:
+                    lit = FloatLit(cval, f"<{imp.target}>", imp.line) if ctype in ("f32", "f64") else IntLit(cval, f"<{imp.target}>", imp.line)
+                    out_consts.append(ConstDecl(cname, ctype, lit, f"<{imp.target}>", imp.line, is_pub=True))
+                    seen_names["consts"].add(cname)
+            for fname, fparams, fret in spec["funcs"]:  # type: ignore[index]
+                if fname not in seen_names["externs"]:
+                    out_externs.append(ExternFnDecl(
+                        fname, [Param(pn, pt) for pn, pt in fparams], fret, "C", f"<{imp.target}>", imp.line, is_c_import=True,
+                    ))
+                    seen_names["externs"].add(fname)
+            return out_enums, out_structs, out_externs, out_consts, out_aliases
+
+        # Non-builtin system header: try preprocessing with gcc/clang -E -P
+        cc = shutil.which("gcc") or shutil.which("clang")
+        if cc:
+            res = subprocess.run(
+                [cc, "-E", "-P", "-x", "c", "-"],
+                input=f"#include <{imp.target}>\n",
+                capture_output=True, text=True,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                _parse_c_header_text(
+                    res.stdout, f"<{imp.target}>",
+                    shared_typedefs, shared_structs, shared_enums,
+                    out_enums, out_structs, out_externs, out_consts, out_aliases, seen_names,
+                )
+                return out_enums, out_structs, out_externs, out_consts, out_aliases
+        raise CadlError(
+            f"Cannot resolve system C header '<{imp.target}>'",
+            imp.filename, imp.line,
+            "Ensure the C library development headers are installed and visible to gcc/clang.",
+        )
+
+    # Local header resolution
+    def _parse_local(h_path: str, req_file: str, req_line: int, is_root: bool) -> None:
+        abs_h = os.path.abspath(h_path)
+        if not os.path.isfile(abs_h):
+            # Fallback: try relative to cadl.toml root if present
+            mf = _find_manifest(base_dir)
+            if mf:
+                alt = os.path.abspath(os.path.join(os.path.dirname(mf), imp.target))
+                if os.path.isfile(alt):
+                    abs_h = alt
+        if not os.path.isfile(abs_h):
+            raise CadlError(
+                f"Cannot find C header '{h_path}'",
+                req_file, req_line,
+                "Check the relative path to the '.h' file (or use '<header.h>' for system C headers).",
+            )
+        h_dir = os.path.dirname(abs_h)
+        _c_add_unique(_LAST_C_IMPORTS["include_dirs"], h_dir)
+        _c_add_unique(_LAST_C_IMPORTS["header_files"], abs_h)
+        if is_root:
+            _c_add_unique(_LAST_C_IMPORTS["headers"], (abs_h, False))
+
+        if abs_h in visited_c_headers:
+            return
+        visited_c_headers.add(abs_h)
+
+        # Auto-discover companion `<stem>.c` next to `<stem>.h`
+        stem, _ = os.path.splitext(abs_h)
+        companion_c = stem + ".c"
+        if os.path.isfile(companion_c):
+            _c_add_unique(_LAST_C_IMPORTS["c_sources"], companion_c)
+
+        with open(abs_h, "r", encoding="utf-8", errors="replace") as hf:
+            h_src = hf.read()
+
+        # First scan & recursively parse local `#include "..."` dependencies
+        pre_clean = _strip_c_comments(h_src)
+        for inc_m in re.finditer(r'^\s*#\s*include\s*"([^"]+)"', pre_clean, re.M):
+            sub_rel = inc_m.group(1)
+            sub_abs = os.path.abspath(os.path.join(h_dir, sub_rel))
+            if os.path.isfile(sub_abs):
+                _parse_local(sub_abs, abs_h, 1, is_root=False)
+
+        _parse_c_header_text(
+            h_src, os.path.relpath(abs_h),
+            shared_typedefs, shared_structs, shared_enums,
+            out_enums, out_structs, out_externs, out_consts, out_aliases, seen_names,
+        )
+
+    _parse_local(os.path.join(base_dir, imp.target), imp.filename, imp.line, is_root=True)
+    return out_enums, out_structs, out_externs, out_consts, out_aliases
+
+
 def load_program(entry_path: str, source_overrides: Optional[Dict[str, str]] = None):
     global _LAST_LOADED_CONSTS
     _LAST_LOADED_CONSTS = []
     source_map: Dict[str, List[str]] = {}
+    _reset_c_imports()
+    visited_c_headers: Set[str] = set()
+    c_shared_typedefs: Dict[str, str] = {}
+    c_shared_structs: Set[str] = set()
+    c_shared_enums: Set[str] = set()
+    c_seen_names: Dict[str, Set[str]] = {"enums": set(), "structs": set(), "externs": set(), "consts": set(), "aliases": set()}
+    c_mod_cache: Dict[str, _ModuleInfo] = {}
+
     visited: Set[str] = set()
     all_enums: List[EnumDecl] = []
     all_structs: List[StructDecl] = []
@@ -3210,6 +4021,36 @@ def load_program(entry_path: str, source_overrides: Optional[Dict[str, str]] = N
                         mod_val_aliases[bind_name] = mangled
                     else:
                         mod_type_aliases[bind_name] = mangled
+            elif isinstance(imp, ImportDecl) and imp.is_c_import:
+                c_key = ("sys:" if imp.is_c_system else "loc:") + (imp.target if imp.is_c_system else os.path.abspath(os.path.join(base_dir, imp.target)))
+                c_enums, c_structs, c_externs, c_consts, c_aliases = _load_c_import(
+                    imp, base_dir, visited_c_headers,
+                    c_shared_typedefs, c_shared_structs, c_shared_enums, c_seen_names,
+                )
+                all_enums.extend(c_enums)
+                all_structs.extend(c_structs)
+                all_externs.extend(c_externs)
+                all_consts.extend(c_consts)
+                all_aliases.extend(c_aliases)
+                if imp.namespaced and imp.alias:
+                    c_items: Dict[str, Tuple[str, str, bool]] = {}
+                    for ex in c_externs:
+                        c_items[ex.name] = ("fn", ex.name, True)
+                    for cc_item in c_consts:
+                        c_items[cc_item.name] = ("const", cc_item.name, True)
+                    for cs in c_structs:
+                        c_items[cs.name] = ("struct", cs.name, True)
+                    for ce in c_enums:
+                        c_items[ce.name] = ("enum", ce.name, True)
+                    for ca in c_aliases:
+                        c_items[ca.name] = ("type", ca.name, True)
+                    if c_key in c_mod_cache:
+                        c_mod_cache[c_key].items.update(c_items)
+                        c_minfo = c_mod_cache[c_key]
+                    else:
+                        c_minfo = _ModuleInfo(f"c_{imp.alias}", c_key, c_items)
+                        c_mod_cache[c_key] = c_minfo
+                    ns_bindings[imp.alias] = c_minfo
             elif isinstance(imp, ImportDecl) and imp.namespaced:
                 mod_file = _resolve_mod_file(imp.target, base_dir, (imp.filename, imp.line))
                 minfo = visit(mod_file, (imp.filename, imp.line), as_module=True)
@@ -3417,8 +4258,6 @@ BUILTIN_SIGS: Dict[str, Tuple[Optional[List[str]], str]] = {
     "kv_compact":     (["i32"], "bool"),
     "kv_close":       (["i32"], "void"),
     "mouse_clicked":  ([], "bool"),
-    "ui_panel":       (["i32", "i32", "i32", "i32", "i32", "i32"], "void"),
-    "ui_button":      (["i32", "i32", "i32", "i32", "str", "i32", "i32"], "bool"),
     "ui_badge":       (["i32", "i32", "str", "i32", "i32"], "void"),
     "ui_progress":    (["i32", "i32", "i32", "i32", "f32", "i32"], "void"),
     "ui_input":       (["i32", "i32", "i32", "i32", "i32", "str"], "str"),
@@ -3552,6 +4391,51 @@ BUILTIN_SIGS: Dict[str, Tuple[Optional[List[str]], str]] = {
     "gl_gltf_load":            (["str"], "i32"),
     "gl_gltf_tris":            (["i32"], "i32"),
     "gl_gltf_nodes":           (["i32"], "i32"),
+    # CADL v10.3.0: Live DLL/SO Hot-Reload & Persistent State Block API
+    "hot_open":                (["str"], "ptr"),
+    "hot_reload":              (["ptr"], "bool"),
+    "hot_force_reload":        (["ptr"], "bool"),
+    "hot_version":             (["ptr"], "i32"),
+    "hot_call_i32":            (["ptr", "str", "i32"], "i32"),
+    "hot_call_f32":            (["ptr", "str", "f32"], "f32"),
+    "hot_call_state":          (["ptr", "str", "ptr", "f32"], "i32"),
+    "hot_close":               (["ptr"], "void"),
+    "hot_state_alloc":         (["i32"], "ptr"),
+    "hot_state_free":          (["ptr"], "void"),
+    "hot_state_get_i32":       (["ptr", "i32"], "i32"),
+    "hot_state_set_i32":       (["ptr", "i32", "i32"], "void"),
+    "hot_state_get_f32":       (["ptr", "i32"], "f32"),
+    "hot_state_set_f32":       (["ptr", "i32", "f32"], "void"),
+    # CADL v10.4.0: Skinned skeletal glTF, 3D raycast picking, and immediate-mode UI
+    "gl_gltf_joints":          (["i32"], "i32"),
+    "gl_gltf_is_skinned":      (["i32"], "bool"),
+    "gl_gltf_skinned_pos_x":   (["i32", "f32", "i32"], "f32"),
+    "gl_gltf_skinned_pos_y":   (["i32", "f32", "i32"], "f32"),
+    "gl_gltf_skinned_pos_z":   (["i32", "f32", "i32"], "f32"),
+    "ray_from_screen":         (["f32", "f32"], "void"),
+    "ray_set":                 (["f32", "f32", "f32", "f32", "f32", "f32"], "void"),
+    "ray_origin_x":            ([], "f32"),
+    "ray_origin_y":            ([], "f32"),
+    "ray_origin_z":            ([], "f32"),
+    "ray_dir_x":               ([], "f32"),
+    "ray_dir_y":               ([], "f32"),
+    "ray_dir_z":               ([], "f32"),
+    "ray_hit_sphere":          (["f32", "f32", "f32", "f32"], "f32"),
+    "ray_hit_aabb":            (["f32", "f32", "f32", "f32", "f32", "f32"], "f32"),
+    "ray_hit_terrain":         (["f32", "f32", "f32"], "f32"),
+    "ray_hit_x":               ([], "f32"),
+    "ray_hit_y":               ([], "f32"),
+    "ray_hit_z":               ([], "f32"),
+    "ui_set_input":            (["f32", "f32", "bool"], "void"),
+    "ui_clear_input":          ([], "void"),
+    "ui_begin":                ([], "void"),
+    "ui_end":                  ([], "void"),
+    "ui_panel":                (["str", "f32", "f32", "f32", "f32"], "void"),
+    "ui_label":                (["str", "f32", "f32", "i32"], "void"),
+    "ui_button":               (["str", "f32", "f32", "f32", "f32"], "bool"),
+    "ui_slider":               (["str", "f32", "f32", "f32", "f32", "f32", "f32"], "f32"),
+    "ui_checkbox":             (["str", "f32", "f32", "bool"], "bool"),
+    "ui_wants_mouse":          ([], "bool"),
     "gl_gltf_anim_duration":   (["i32"], "f32"),
     "gl_gltf_node_y":          (["i32", "i32", "f32"], "f32"),
     "gl_gltf_draw":            (["i32", "f32", "f32", "f32", "f32", "f32", "f32", "f32", "i32", "i32"], "void"),
@@ -3700,8 +4584,8 @@ class TypeChecker:
             return self.consts[name]
         return None
 
-    def check_program(self):
-        if "main" not in self.funcs:
+    def check_program(self, require_main: bool = True):
+        if require_main and "main" not in self.funcs:
             raise CadlError(
                 "Missing entry point 'fn main()'",
                 hint="Every runnable CADL program needs a 'fn main() { ... }' function.",
@@ -3817,6 +4701,7 @@ class TypeChecker:
                             fn.filename, fn.line,
                         )
             self.check_fn(fn)
+        OwnershipChecker(self).check_program()
 
     def check_fn(self, fn: FnDecl):
         self.current_fn = fn
@@ -5335,6 +6220,572 @@ TYPE_MAP = {
 
 # Standard C/math symbols already declared by included headers
 ALREADY_DECLARED_C = {"sinf", "cosf", "tanf", "sqrtf", "fabsf", "atan2f", "powf", "puts"}
+
+
+# =====================================================================
+# CADL v10.1.0: Zero-Friction Compile-Time Ownership & Memory Safety
+# =====================================================================
+class OwnershipChecker:
+    """
+    Flow-sensitive compile-time ownership, move, use-after-free, double-free,
+    double-join, and send-after-close checker with zero lifetime annotations.
+    """
+
+    def __init__(self, tc: TypeChecker):
+        self.tc = tc
+        self.structs = tc.structs
+        self.funcs = tc.funcs
+        self._owned_cache: Dict[str, bool] = {}
+
+    def is_owned_type(self, t: str, _visiting: Optional[Set[str]] = None) -> bool:
+        if not t:
+            return False
+        t = t.strip()
+        if t in self._owned_cache:
+            return self._owned_cache[t]
+        if (
+            t.startswith("vec<")
+            or t.startswith("map<")
+            or t.startswith("pool<")
+            or t.startswith("soa<")
+            or t.startswith("Task<")
+        ):
+            self._owned_cache[t] = True
+            return True
+        if t.startswith("[") and ";" in t and t.endswith("]"):
+            inner = t[1:-1].rsplit(";", 1)[0].strip()
+            res = self.is_owned_type(inner, _visiting)
+            self._owned_cache[t] = res
+            return res
+        base = t.split("<", 1)[0].strip()
+        if base in self.structs:
+            vis = set(_visiting) if _visiting else set()
+            if base in vis:
+                return False
+            vis.add(base)
+            sdecl = self.structs[base]
+            res = any(self.is_owned_type(ft, vis) for _, ft in sdecl.fields)
+            self._owned_cache[t] = res
+            return res
+        self._owned_cache[t] = False
+        return False
+
+    def is_chan_type(self, t: str) -> bool:
+        return bool(t and t.strip().startswith("chan<"))
+
+    def is_task_type(self, t: str) -> bool:
+        return bool(t and t.strip().startswith("Task<"))
+
+    def check_program(self):
+        for fn in self.tc.funcs.values():
+            if not getattr(fn, "type_params", None):
+                self.check_fn(fn)
+
+    def _clone_env(self, env: Dict[str, Tuple[str, str, int, str]]) -> Dict[str, Tuple[str, str, int, str]]:
+        return dict(env)
+
+    def _merge_envs(
+        self,
+        base: Dict[str, Tuple[str, str, int, str]],
+        b1: Dict[str, Tuple[str, str, int, str]],
+        b2: Dict[str, Tuple[str, str, int, str]],
+    ) -> Dict[str, Tuple[str, str, int, str]]:
+        out: Dict[str, Tuple[str, str, int, str]] = {}
+        for name, (ty, st0, ln0, info0) in base.items():
+            e1 = b1.get(name, (ty, st0, ln0, info0))
+            e2 = b2.get(name, (ty, st0, ln0, info0))
+            s1, s2 = e1[1], e2[1]
+            if s1 == s2:
+                out[name] = e1
+            elif s1 == "ALIVE" and s2 in ("FREED", "MAYBE_FREED"):
+                out[name] = (ty, "MAYBE_FREED", e2[2], e2[3])
+            elif s2 == "ALIVE" and s1 in ("FREED", "MAYBE_FREED"):
+                out[name] = (ty, "MAYBE_FREED", e1[2], e1[3])
+            elif s1 == "ALIVE" and s2 in ("MOVED", "MAYBE_MOVED"):
+                out[name] = (ty, "MAYBE_MOVED", e2[2], e2[3])
+            elif s2 == "ALIVE" and s1 in ("MOVED", "MAYBE_MOVED"):
+                out[name] = (ty, "MAYBE_MOVED", e1[2], e1[3])
+            elif s1 == "ALIVE" and s2 == "JOINED":
+                out[name] = (ty, "JOINED", e2[2], e2[3])
+            elif s2 == "ALIVE" and s1 == "JOINED":
+                out[name] = (ty, "JOINED", e1[2], e1[3])
+            elif s1 == "ALIVE" and s2 == "CLOSED":
+                out[name] = (ty, "CLOSED", e2[2], e2[3])
+            elif s2 == "ALIVE" and s1 == "CLOSED":
+                out[name] = (ty, "CLOSED", e1[2], e1[3])
+            else:
+                out[name] = e1 if s1 != "ALIVE" else e2
+        return out
+
+    def _infer_expr_type(self, expr, env: Dict[str, Tuple[str, str, int, str]]) -> str:
+        if expr is None:
+            return ""
+        if isinstance(expr, Ident):
+            return env[expr.name][0] if expr.name in env else ""
+        if isinstance(expr, VecAlloc):
+            return f"vec<{expr.elem_type}>"
+        if isinstance(expr, MapAlloc):
+            return f"map<{expr.key_type},{expr.val_type}>"
+        if isinstance(expr, PoolAlloc):
+            return f"pool<{getattr(expr, 'struct_type', getattr(expr, 'elem_type', ''))}>"
+        if isinstance(expr, SoaAlloc):
+            return f"soa<{expr.struct_type}>"
+        if isinstance(expr, ChanAlloc):
+            return f"chan<{expr.elem_type}>"
+        if isinstance(expr, SpawnExpr):
+            return "Task<any>"
+        if isinstance(expr, StructLit):
+            return expr.struct_name
+        if isinstance(expr, CallExpr):
+            if expr.callee in self.funcs:
+                return self.funcs[expr.callee].ret_type
+            if expr.callee in BUILTIN_SIGS:
+                return BUILTIN_SIGS[expr.callee][1]
+        if isinstance(expr, FieldAccess):
+            bt = self._infer_expr_type(expr.obj, env)
+            base = bt.split("<", 1)[0].strip()
+            if base in self.structs:
+                for fn, ft in self.structs[base].fields:
+                    if fn == expr.field:
+                        return ft
+        return ""
+
+    def _check_alive(
+        self,
+        name: str,
+        env: Dict[str, Tuple[str, str, int, str]],
+        filename: str,
+        line: int,
+        action: str = "use",
+    ):
+        if name not in env:
+            return
+        ty, state, st_line, info = env[name]
+        if state == "ALIVE":
+            return
+        if state in ("FREED", "MAYBE_FREED"):
+            qualifier = "may have been freed" if state == "MAYBE_FREED" else "was freed"
+            if action == "free":
+                raise CadlError(
+                    f"Double-free of '{name}' (already freed on line {st_line})",
+                    filename, line,
+                    "Remove the duplicate '.free()' call (CADL also auto-frees local vec/map containers at scope exit).",
+                )
+            raise CadlError(
+                f"Use-after-free of '{name}' ({qualifier} on line {st_line})",
+                filename, line,
+                f"'{name}' cannot be used after '.free()'. Reassign '{name}' to a new value before using it.",
+            )
+        if state in ("MOVED", "MAYBE_MOVED"):
+            qualifier = "may have been moved" if state == "MAYBE_MOVED" else "was moved"
+            dest = f" {info}" if info else ""
+            if action == "free":
+                raise CadlError(
+                    f"Cannot free moved value '{name}' ({qualifier}{dest} on line {st_line})",
+                    filename, line,
+                    "Ownership was transferred; free the new owner instead.",
+                )
+            raise CadlError(
+                f"Use of moved value '{name}' ({qualifier}{dest} on line {st_line})",
+                filename, line,
+                f"Ownership of '{name}' (type '{ty}') was moved on line {st_line}. Use the new owner or reassign '{name}' first.",
+            )
+        if state == "JOINED":
+            if action == "join":
+                raise CadlError(
+                    f"Double-join of Task '{name}' (already joined on line {st_line})",
+                    filename, line,
+                    "A Task<T> can only be joined once. Save its result in a variable if you need it again.",
+                )
+            if action == "is_done":
+                return
+            raise CadlError(
+                f"Use of already-joined Task '{name}' (joined on line {st_line})",
+                filename, line,
+                "Only '.is_done()' may be called on a Task<T> after '.join()'.",
+            )
+        if state == "CLOSED":
+            if action == "send":
+                raise CadlError(
+                    f"Send on closed channel '{name}' (closed on line {st_line})",
+                    filename, line,
+                    "Move '.close()' after all '.send(...)' calls.",
+                )
+            if action == "close":
+                raise CadlError(
+                    f"Double-close of channel '{name}' (already closed on line {st_line})",
+                    filename, line,
+                    "Close each channel at most once.",
+                )
+            return
+
+    def _move_ident(
+        self,
+        name: str,
+        env: Dict[str, Tuple[str, str, int, str]],
+        defer_freed: Dict[str, int],
+        filename: str,
+        line: int,
+        dest_info: str,
+    ):
+        if name not in env:
+            return
+        ty, state, st_line, info = env[name]
+        if not self.is_owned_type(ty):
+            return
+        self._check_alive(name, env, filename, line, action="use")
+        if name in defer_freed:
+            raise CadlError(
+                f"Use-after-free risk: cannot move '{name}' {dest_info} while 'defer' on line {defer_freed[name]} frees it",
+                filename, line,
+                "Remove the deferred '.free()' if you intend to transfer ownership out of this scope.",
+            )
+        env[name] = (ty, "MOVED", line, dest_info)
+
+    def _free_ident(
+        self,
+        name: str,
+        env: Dict[str, Tuple[str, str, int, str]],
+        defer_freed: Dict[str, int],
+        filename: str,
+        line: int,
+    ):
+        if name not in env:
+            return
+        ty, _, _, _ = env[name]
+        if not self.is_owned_type(ty):
+            return
+        self._check_alive(name, env, filename, line, action="free")
+        if name in defer_freed:
+            raise CadlError(
+                f"Double-free of '{name}': manually freed on line {line}, and also freed in 'defer' on line {defer_freed[name]}",
+                filename, line,
+                "Keep either the manual '.free()' or the 'defer' cleanup, not both.",
+            )
+        env[name] = (ty, "FREED", line, "")
+
+    def _stmt_always_exits(self, stmts: List[object]) -> bool:
+        for s in stmts:
+            if isinstance(s, (ReturnStmt, BreakStmt)):
+                return True
+            if isinstance(s, IfStmt) and s.else_body:
+                if self._stmt_always_exits(s.then_body) and self._stmt_always_exits(s.else_body):
+                    return True
+        return False
+
+    def check_fn(self, fn: FnDecl):
+        env: Dict[str, Tuple[str, str, int, str]] = {}
+        defer_freed: Dict[str, int] = {}
+        for p in fn.params:
+            t = f"soa<{p.type_name}>" if p.is_soa else p.type_name
+            env[p.name] = (t, "ALIVE", fn.line, "")
+        self._check_block(fn.body, env, defer_freed)
+
+    def _check_block(
+        self,
+        stmts: List[object],
+        env: Dict[str, Tuple[str, str, int, str]],
+        defer_freed: Dict[str, int],
+    ):
+        for stmt in stmts:
+            self._check_stmt(stmt, env, defer_freed)
+
+    def _collect_defer_frees(self, stmts: List[object], out: Dict[str, int], defer_line: int):
+        for s in stmts:
+            if isinstance(s, ExprStmt) and isinstance(s.expr, MethodCall):
+                if s.expr.method == "free" and isinstance(s.expr.obj, Ident):
+                    out[s.expr.obj.name] = defer_line
+            elif isinstance(s, IfStmt):
+                self._collect_defer_frees(s.then_body, out, defer_line)
+                if s.else_body:
+                    self._collect_defer_frees(s.else_body, out, defer_line)
+
+    def _check_stmt(
+        self,
+        stmt,
+        env: Dict[str, Tuple[str, str, int, str]],
+        defer_freed: Dict[str, int],
+    ):
+        if isinstance(stmt, LetStmt):
+            if isinstance(stmt.expr, Ident) and stmt.expr.name in env and self.is_owned_type(env[stmt.expr.name][0]):
+                src_ty = env[stmt.expr.name][0]
+                self._move_ident(stmt.expr.name, env, defer_freed, stmt.filename, stmt.line, f"to '{stmt.name}'")
+                ty = stmt.type_name or src_ty
+                env[stmt.name] = (ty, "ALIVE", stmt.line, "")
+            else:
+                self._check_expr(stmt.expr, env, defer_freed)
+                ty = stmt.type_name or self._infer_expr_type(stmt.expr, env)
+                env[stmt.name] = (ty, "ALIVE", stmt.line, "")
+
+        elif isinstance(stmt, LetTupleStmt):
+            self._check_expr(stmt.expr, env, defer_freed)
+            for idx, nm in enumerate(stmt.names):
+                t = stmt.type_names[idx] if idx < len(stmt.type_names) and stmt.type_names[idx] else ""
+                env[nm] = (t, "ALIVE", stmt.line, "")
+
+        elif isinstance(stmt, AssignStmt):
+            if isinstance(stmt.target, Ident) and stmt.op == "=":
+                if isinstance(stmt.expr, Ident) and stmt.expr.name in env and self.is_owned_type(env[stmt.expr.name][0]):
+                    if stmt.expr.name != stmt.target.name:
+                        self._move_ident(stmt.expr.name, env, defer_freed, stmt.filename, stmt.line, f"to '{stmt.target.name}'")
+                else:
+                    self._check_expr(stmt.expr, env, defer_freed)
+                if stmt.target.name in env:
+                    old_ty = env[stmt.target.name][0]
+                    env[stmt.target.name] = (old_ty, "ALIVE", stmt.line, "")
+            else:
+                self._check_expr(stmt.target, env, defer_freed)
+                self._check_expr(stmt.expr, env, defer_freed)
+
+        elif isinstance(stmt, ExprStmt):
+            self._check_expr(stmt.expr, env, defer_freed)
+
+        elif isinstance(stmt, ReturnStmt):
+            if stmt.expr is not None:
+                if isinstance(stmt.expr, Ident) and stmt.expr.name in env and self.is_owned_type(env[stmt.expr.name][0]):
+                    self._move_ident(stmt.expr.name, env, defer_freed, stmt.filename, stmt.line, "out of function (return)")
+                else:
+                    self._check_expr(stmt.expr, env, defer_freed)
+
+        elif isinstance(stmt, DeferStmt):
+            snap = self._clone_env(env)
+            self._check_block(stmt.body, snap, {})
+            new_defers: Dict[str, int] = {}
+            self._collect_defer_frees(stmt.body, new_defers, stmt.line)
+            for vname, dline in new_defers.items():
+                if vname in env and env[vname][1] in ("FREED", "MAYBE_FREED"):
+                    raise CadlError(
+                        f"Double-free of '{vname}': already freed on line {env[vname][2]}, and scheduled for free in 'defer' on line {dline}",
+                        stmt.filename, dline,
+                        "Remove the duplicate '.free()' call.",
+                    )
+                if vname in defer_freed:
+                    raise CadlError(
+                        f"Double-free of '{vname}': scheduled for free in 'defer' on both line {defer_freed[vname]} and line {dline}",
+                        stmt.filename, dline,
+                        "Keep only one deferred '.free()' for this variable.",
+                    )
+                defer_freed[vname] = dline
+
+        elif isinstance(stmt, IfStmt):
+            self._check_expr(stmt.cond, env, defer_freed)
+            base = self._clone_env(env)
+            e_then = self._clone_env(env)
+            d_then = dict(defer_freed)
+            self._check_block(stmt.then_body, e_then, d_then)
+            then_exits = self._stmt_always_exits(stmt.then_body)
+
+            if stmt.else_body:
+                e_else = self._clone_env(env)
+                d_else = dict(defer_freed)
+                self._check_block(stmt.else_body, e_else, d_else)
+                else_exits = self._stmt_always_exits(stmt.else_body)
+                if then_exits and not else_exits:
+                    env.clear(); env.update(e_else)
+                elif else_exits and not then_exits:
+                    env.clear(); env.update(e_then)
+                else:
+                    merged = self._merge_envs(base, e_then, e_else)
+                    env.clear(); env.update(merged)
+            else:
+                if not then_exits:
+                    merged = self._merge_envs(base, e_then, base)
+                    env.clear(); env.update(merged)
+
+        elif isinstance(stmt, IfLetStmt):
+            self._check_expr(stmt.expr, env, defer_freed)
+            base = self._clone_env(env)
+            e_then = self._clone_env(env)
+            if stmt.bind_var:
+                e_then[stmt.bind_var] = ("", "ALIVE", stmt.line, "")
+            self._check_block(stmt.then_body, e_then, dict(defer_freed))
+            e_else = self._clone_env(env)
+            if stmt.else_body:
+                self._check_block(stmt.else_body, e_else, dict(defer_freed))
+            merged = self._merge_envs(base, e_then, e_else)
+            env.clear(); env.update(merged)
+
+        elif isinstance(stmt, MatchStmt):
+            self._check_expr(stmt.expr, env, defer_freed)
+            base = self._clone_env(env)
+            arm_envs = []
+            for arm in stmt.arms:
+                ea = self._clone_env(env)
+                if getattr(arm, 'guard', None) is not None:
+                    self._check_expr(arm.guard, ea, dict(defer_freed))
+                self._check_block(arm.body, ea, dict(defer_freed))
+                if not self._stmt_always_exits(arm.body):
+                    arm_envs.append(ea)
+            if arm_envs:
+                acc = arm_envs[0]
+                for ea in arm_envs[1:]:
+                    acc = self._merge_envs(base, acc, ea)
+                env.clear(); env.update(acc)
+
+        elif isinstance(stmt, (WhileStmt, ForRangeStmt, ForInStmt)):
+            if isinstance(stmt, WhileStmt):
+                self._check_expr(stmt.cond, env, defer_freed)
+            elif isinstance(stmt, ForRangeStmt):
+                self._check_expr(stmt.start, env, defer_freed)
+                self._check_expr(stmt.end, env, defer_freed)
+            elif isinstance(stmt, ForInStmt):
+                self._check_expr(stmt.iterable, env, defer_freed)
+
+            outer_alive = {k: v for k, v in env.items() if v[1] == "ALIVE" and self.is_owned_type(v[0])}
+            e_body = self._clone_env(env)
+            if isinstance(stmt, ForRangeStmt):
+                e_body[stmt.var] = ("i32", "ALIVE", stmt.line, "")
+            elif isinstance(stmt, ForInStmt):
+                if getattr(stmt, "index_var", None):
+                    e_body[stmt.index_var] = ("i32", "ALIVE", stmt.line, "")
+                it_ty = self._infer_expr_type(stmt.iterable, env)
+                elem_ty = ""
+                if it_ty.startswith("vec<") and it_ty.endswith(">"):
+                    elem_ty = it_ty[4:-1]
+                elif it_ty.startswith("chan<") and it_ty.endswith(">"):
+                    elem_ty = it_ty[5:-1]
+                elif it_ty.startswith("[") and ";" in it_ty:
+                    elem_ty = it_ty[1:-1].rsplit(";", 1)[0].strip()
+                e_body[stmt.var] = (elem_ty, "ALIVE", stmt.line, "")
+
+            self._check_block(stmt.body, e_body, dict(defer_freed))
+            body_exits = self._stmt_always_exits(stmt.body)
+            if not body_exits:
+                for k in outer_alive:
+                    st_after = e_body[k][1]
+                    if st_after in ("MOVED", "MAYBE_MOVED", "FREED", "MAYBE_FREED", "JOINED"):
+                        act = "freed" if "FREED" in st_after else ("joined" if st_after == "JOINED" else "moved")
+                        raise CadlError(
+                            f"Value '{k}' {act} inside loop on line {e_body[k][2]} (declared outside loop)",
+                            stmt.filename, e_body[k][2],
+                            f"Moving or freeing outer variable '{k}' inside a loop would cause use-after-move or double-free on the next iteration. Move '{k}' inside the loop, reassign it, or 'break'/'return' immediately.",
+                        )
+            merged = self._merge_envs(env, env, e_body)
+            env.clear(); env.update(merged)
+
+        elif isinstance(stmt, ArenaStmt):
+            e_inner = self._clone_env(env)
+            e_inner[stmt.name] = ("arena", "ALIVE", stmt.line, "")
+            self._check_block(stmt.body, e_inner, dict(defer_freed))
+
+    def _check_expr(
+        self,
+        expr,
+        env: Dict[str, Tuple[str, str, int, str]],
+        defer_freed: Dict[str, int],
+    ):
+        if expr is None:
+            return
+        if isinstance(expr, Ident):
+            self._check_alive(expr.name, env, expr.filename, expr.line, action="use")
+            return
+        if isinstance(expr, MethodCall):
+            if isinstance(expr.obj, Ident) and expr.obj.name in env:
+                nm = expr.obj.name
+                ty = env[nm][0]
+                if expr.method == "free" and self.is_owned_type(ty):
+                    self._free_ident(nm, env, defer_freed, expr.filename, expr.line)
+                    return
+                if expr.method in ("join", "await") and self.is_task_type(ty):
+                    self._check_alive(nm, env, expr.filename, expr.line, action="join")
+                    env[nm] = (ty, "JOINED", expr.line, "")
+                    return
+                if expr.method == "is_done" and self.is_task_type(ty):
+                    self._check_alive(nm, env, expr.filename, expr.line, action="is_done")
+                    return
+                if expr.method == "close" and self.is_chan_type(ty):
+                    self._check_alive(nm, env, expr.filename, expr.line, action="close")
+                    env[nm] = (ty, "CLOSED", expr.line, "")
+                    return
+                if expr.method == "send" and self.is_chan_type(ty):
+                    self._check_alive(nm, env, expr.filename, expr.line, action="send")
+                    for a in expr.args:
+                        if isinstance(a, Ident) and a.name in env and self.is_owned_type(env[a.name][0]):
+                            self._move_ident(a.name, env, defer_freed, expr.filename, expr.line, f"into channel '{nm}'")
+                        else:
+                            self._check_expr(a, env, defer_freed)
+                    return
+                if expr.method == "push" and ty.startswith("vec<"):
+                    self._check_alive(nm, env, expr.filename, expr.line, action="use")
+                    for a in expr.args:
+                        if isinstance(a, Ident) and a.name in env and self.is_owned_type(env[a.name][0]):
+                            self._move_ident(a.name, env, defer_freed, expr.filename, expr.line, f"into '{nm}'")
+                        else:
+                            self._check_expr(a, env, defer_freed)
+                    return
+            self._check_expr(expr.obj, env, defer_freed)
+            for a in expr.args:
+                self._check_expr(a, env, defer_freed)
+            return
+        if isinstance(expr, StructLit):
+            for fname, fv in expr.fields:
+                if isinstance(fv, Ident) and fv.name in env and self.is_owned_type(env[fv.name][0]):
+                    self._move_ident(fv.name, env, defer_freed, expr.filename, expr.line, f"into '{expr.struct_name}.{fname}'")
+                else:
+                    self._check_expr(fv, env, defer_freed)
+            return
+        if isinstance(expr, CallExpr):
+            for a in expr.args:
+                self._check_expr(a, env, defer_freed)
+            return
+        if isinstance(expr, IndirectCall):
+            self._check_expr(expr.callee, env, defer_freed)
+            for a in expr.args:
+                self._check_expr(a, env, defer_freed)
+            return
+        if isinstance(expr, BinOp):
+            self._check_expr(expr.left, env, defer_freed)
+            self._check_expr(expr.right, env, defer_freed)
+            return
+        if isinstance(expr, UnaryOp):
+            self._check_expr(expr.expr, env, defer_freed)
+            return
+        if isinstance(expr, FieldAccess):
+            self._check_expr(expr.obj, env, defer_freed)
+            return
+        if isinstance(expr, IndexAccess):
+            self._check_expr(expr.obj, env, defer_freed)
+            self._check_expr(expr.index, env, defer_freed)
+            return
+        if isinstance(expr, TryExpr):
+            self._check_expr(expr.expr, env, defer_freed)
+            return
+        if isinstance(expr, VecLit):
+            for e in expr.elems:
+                if isinstance(e, Ident) and e.name in env and self.is_owned_type(env[e.name][0]):
+                    self._move_ident(e.name, env, defer_freed, expr.filename, expr.line, "into vec literal")
+                else:
+                    self._check_expr(e, env, defer_freed)
+            return
+        if isinstance(expr, TupleLit):
+            for e in expr.elems:
+                self._check_expr(e, env, defer_freed)
+            return
+        if isinstance(expr, ArrayRepeatLit):
+            self._check_expr(expr.value, env, defer_freed)
+            return
+        if isinstance(expr, FStrExpr):
+            for part in expr.parts:
+                if not isinstance(part, str):
+                    self._check_expr(part[0] if isinstance(part, tuple) else part, env, defer_freed)
+            return
+        if isinstance(expr, EnumVariantExpr):
+            for a in expr.args:
+                self._check_expr(a, env, defer_freed)
+            return
+        if isinstance(expr, SpawnExpr):
+            e_sp = self._clone_env(env)
+            self._check_block(expr.body, e_sp, {})
+            return
+        if isinstance(expr, ClosureExpr):
+            e_cl = self._clone_env(env)
+            for p in expr.params:
+                e_cl[p.name] = (p.type_name or "", "ALIVE", expr.line, "")
+            if isinstance(expr.body, list):
+                self._check_block(expr.body, e_cl, {})
+            else:
+                self._check_expr(expr.body, e_cl, {})
+            return
 
 C_RUNTIME_HEADER = r"""// Generated by cadlc
 #define _POSIX_C_SOURCE 200809L
@@ -9947,7 +11398,7 @@ static void win_present(void) { _cadl_headless_frames++; }
 // =====================================================================
 // Immediate-mode desktop UI
 // =====================================================================
-static inline void ui_panel(int32_t x, int32_t y, int32_t w, int32_t h, int32_t bg, int32_t border) {
+static inline void _cadl_2d_panel(int32_t x, int32_t y, int32_t w, int32_t h, int32_t bg, int32_t border) {
     win_rect(x, y, w, h, bg);
     if (border >= 0) {
         win_rect(x, y, w, 1, border);
@@ -9957,10 +11408,10 @@ static inline void ui_panel(int32_t x, int32_t y, int32_t w, int32_t h, int32_t 
     }
 }
 
-static inline bool ui_button(int32_t x, int32_t y, int32_t w, int32_t h, const char *label, int32_t bg, int32_t hover_bg) {
+static inline bool _cadl_2d_button(int32_t x, int32_t y, int32_t w, int32_t h, const char *label, int32_t bg, int32_t hover_bg) {
     bool hovered = (_cadl_mx >= (float)x && _cadl_mx <= (float)(x + w) &&
                     _cadl_my >= (float)y && _cadl_my <= (float)(y + h));
-    ui_panel(x, y, w, h, hovered ? hover_bg : bg, hovered ? 0x99AAB5 : 0x3F4147);
+    _cadl_2d_panel(x, y, w, h, hovered ? hover_bg : bg, hovered ? 0x99AAB5 : 0x3F4147);
     if (label && *label) {
         int32_t scale = 2;
         int32_t tw = (int32_t)strlen(label) * 6 * scale;
@@ -9983,7 +11434,7 @@ static inline void ui_badge(int32_t x, int32_t y, const char *text, int32_t bg, 
 static inline void ui_progress(int32_t x, int32_t y, int32_t w, int32_t h, float pct, int32_t fill_rgb) {
     if (pct < 0.0f) pct = 0.0f;
     if (pct > 1.0f) pct = 1.0f;
-    ui_panel(x, y, w, h, 0x1E1F22, 0x3F4147);
+    _cadl_2d_panel(x, y, w, h, 0x1E1F22, 0x3F4147);
     int32_t fw = (int32_t)((float)(w - 2) * pct);
     if (fw > 0) win_rect(x + 1, y + 1, fw, h - 2, fill_rgb);
 }
@@ -10036,7 +11487,7 @@ static inline const char *ui_input(int32_t id, int32_t x, int32_t y, int32_t w, 
         }
     }
 
-    ui_panel(x, y, w, h, 0x383A40, focused ? 0x5865F2 : 0x4E5058);
+    _cadl_2d_panel(x, y, w, h, 0x383A40, focused ? 0x5865F2 : 0x4E5058);
     int32_t scale = 2;
     int32_t ty = y + (h - 7 * scale) / 2;
     if (_cadl_input_lens[id] > 0) {
@@ -13088,16 +14539,28 @@ static uint8_t *_cadl_b64_decode(const char *s, size_t *out_len) {
 }
 
 typedef struct {
-    float *verts;     // interleaved 8 floats/vert: px,py,pz, nx,ny,nz, u,v
+    float *verts;          // interleaved 8 floats/vert: px,py,pz, nx,ny,nz, u,v
     int32_t vcount;
+    uint16_t *joints;      // 4 joint indices per vertex (JOINTS_0)
+    float *weights;        // 4 normalized weights per vertex (WEIGHTS_0)
+    float *skinned_verts;  // CPU-skinned scratch buffer (8 floats/vert)
+    bool is_skinned;
 } _CadlGltfMesh;
 
 typedef struct {
     int32_t mesh_idx;
+    int32_t skin_idx;
+    int32_t parent_idx;
     float t[3];
     float r[4];       // quaternion x,y,z,w
     float s[3];
 } _CadlGltfNode;
+
+typedef struct {
+    int32_t *joints;
+    int32_t joint_count;
+    float *inv_bind_mats;  // 16 floats (column-major 4x4) per joint
+} _CadlGltfSkin;
 
 typedef struct {
     int32_t node_idx;
@@ -13114,6 +14577,8 @@ typedef struct {
     int32_t mesh_count;
     _CadlGltfNode *nodes;
     int32_t node_count;
+    _CadlGltfSkin *skins;
+    int32_t skin_count;
     _CadlGltfChan *chans;
     int32_t chan_count;
     float duration;
@@ -13129,9 +14594,19 @@ static void _cadl_gltf_cleanup(void) {
     for (int32_t i = 0; i < _cadl_gltf_count; i++) {
         _CadlGltfModel *m = &_cadl_gltfs[i];
         if (!m->active) continue;
-        for (int32_t k = 0; k < m->mesh_count; k++) free(m->meshes[k].verts);
+        for (int32_t k = 0; k < m->mesh_count; k++) {
+            free(m->meshes[k].verts);
+            free(m->meshes[k].joints);
+            free(m->meshes[k].weights);
+            free(m->meshes[k].skinned_verts);
+        }
         free(m->meshes);
         free(m->nodes);
+        for (int32_t k = 0; k < m->skin_count; k++) {
+            free(m->skins[k].joints);
+            free(m->skins[k].inv_bind_mats);
+        }
+        free(m->skins);
         for (int32_t k = 0; k < m->chan_count; k++) { free(m->chans[k].times); free(m->chans[k].values); }
         free(m->chans);
         memset(m, 0, sizeof(*m));
@@ -13154,6 +14629,7 @@ static bool _cadl_gltf_read_accessor(_CadlJVal *root, const uint8_t *bin, size_t
         if (strcmp(tv->str, "VEC2") == 0) comps = 2;
         else if (strcmp(tv->str, "VEC3") == 0) comps = 3;
         else if (strcmp(tv->str, "VEC4") == 0) comps = 4;
+        else if (strcmp(tv->str, "MAT4") == 0) comps = 16;
     }
     if (bv_idx < 0 || bv_idx >= bvs->count || count <= 0) return false;
     _CadlJVal *bv = bvs->items[bv_idx];
@@ -13280,12 +14756,16 @@ static int32_t gl_gltf_load(const char *path) {
             int32_t pos_i = _cadl_jint(attrs, "POSITION", -1);
             int32_t nrm_i = _cadl_jint(attrs, "NORMAL", -1);
             int32_t uv_i = _cadl_jint(attrs, "TEXCOORD_0", -1);
+            int32_t jnt_i = _cadl_jint(attrs, "JOINTS_0", -1);
+            int32_t wgt_i = _cadl_jint(attrs, "WEIGHTS_0", -1);
             int32_t idx_i = _cadl_jint(prim, "indices", -1);
-            float *pos = NULL, *nrm = NULL, *uv = NULL, *idxs = NULL;
-            int32_t pc = 0, pcomp = 0, nc = 0, ncomp = 0, uc = 0, ucomp = 0, ic = 0, icomp = 0;
+            float *pos = NULL, *nrm = NULL, *uv = NULL, *jnts = NULL, *wgts = NULL, *idxs = NULL;
+            int32_t pc = 0, pcomp = 0, nc = 0, ncomp = 0, uc = 0, ucomp = 0, jc = 0, jcomp = 0, wc = 0, wcomp = 0, ic = 0, icomp = 0;
             if (!_cadl_gltf_read_accessor(root, bin_buf, bin_len, pos_i, &pos, &pc, &pcomp) || pcomp < 3) { free(pos); continue; }
             if (nrm_i >= 0) _cadl_gltf_read_accessor(root, bin_buf, bin_len, nrm_i, &nrm, &nc, &ncomp);
             if (uv_i >= 0) _cadl_gltf_read_accessor(root, bin_buf, bin_len, uv_i, &uv, &uc, &ucomp);
+            if (jnt_i >= 0) _cadl_gltf_read_accessor(root, bin_buf, bin_len, jnt_i, &jnts, &jc, &jcomp);
+            if (wgt_i >= 0) _cadl_gltf_read_accessor(root, bin_buf, bin_len, wgt_i, &wgts, &wc, &wcomp);
             if (idx_i >= 0) _cadl_gltf_read_accessor(root, bin_buf, bin_len, idx_i, &idxs, &ic, &icomp);
             int32_t vc = idxs ? ic : pc;
             float *verts = (float *)calloc((size_t)vc * 8, sizeof(float));
@@ -13319,9 +14799,33 @@ static int32_t gl_gltf_load(const char *path) {
                     a[3] = b[3] = c[3] = nx; a[4] = b[4] = c[4] = ny; a[5] = b[5] = c[5] = nz;
                 }
             }
+            if (jnts && wgts && jcomp >= 4 && wcomp >= 4) {
+                uint16_t *mj = (uint16_t *)calloc((size_t)vc * 4, sizeof(uint16_t));
+                float *mw = (float *)calloc((size_t)vc * 4, sizeof(float));
+                for (int32_t vi = 0; vi < vc; vi++) {
+                    int32_t si = idxs ? (int32_t)idxs[vi] : vi;
+                    if (si < 0 || si >= pc) si = 0;
+                    float wsum = 0.0f;
+                    for (int k = 0; k < 4; k++) {
+                        mj[vi * 4 + k] = (si < jc) ? (uint16_t)jnts[si * jcomp + k] : 0;
+                        float wv = (si < wc) ? wgts[si * wcomp + k] : 0.0f;
+                        mw[vi * 4 + k] = wv;
+                        wsum += wv;
+                    }
+                    if (wsum > 1e-6f) {
+                        for (int k = 0; k < 4; k++) mw[vi * 4 + k] /= wsum;
+                    } else {
+                        mw[vi * 4 + 0] = 1.0f;
+                    }
+                }
+                m->meshes[mi].joints = mj;
+                m->meshes[mi].weights = mw;
+                m->meshes[mi].skinned_verts = (float *)calloc((size_t)vc * 8, sizeof(float));
+                m->meshes[mi].is_skinned = true;
+            }
             m->meshes[mi].verts = verts;
             m->meshes[mi].vcount = vc;
-            free(pos); free(nrm); free(uv); free(idxs);
+            free(pos); free(nrm); free(uv); free(jnts); free(wgts); free(idxs);
         }
     }
 
@@ -13331,8 +14835,13 @@ static int32_t gl_gltf_load(const char *path) {
         m->node_count = jnodes->count;
         m->nodes = (_CadlGltfNode *)calloc((size_t)m->node_count, sizeof(_CadlGltfNode));
         for (int32_t ni = 0; ni < m->node_count; ni++) {
+            m->nodes[ni].parent_idx = -1;
+            m->nodes[ni].skin_idx = -1;
+        }
+        for (int32_t ni = 0; ni < m->node_count; ni++) {
             _CadlGltfNode *nd = &m->nodes[ni];
             nd->mesh_idx = _cadl_jint(jnodes->items[ni], "mesh", -1);
+            nd->skin_idx = _cadl_jint(jnodes->items[ni], "skin", -1);
             nd->r[3] = 1.0f;
             nd->s[0] = nd->s[1] = nd->s[2] = 1.0f;
             _CadlJVal *tv = _cadl_jget(jnodes->items[ni], "translation");
@@ -13347,6 +14856,13 @@ static int32_t gl_gltf_load(const char *path) {
             if (sv && sv->type == _CJ_ARR && sv->count >= 3) {
                 for (int k = 0; k < 3; k++) nd->s[k] = (float)sv->items[k]->num;
             }
+            _CadlJVal *jch_arr = _cadl_jget(jnodes->items[ni], "children");
+            if (jch_arr && jch_arr->type == _CJ_ARR) {
+                for (int32_t ci = 0; ci < jch_arr->count; ci++) {
+                    int32_t cidx = (int32_t)jch_arr->items[ci]->num;
+                    if (cidx >= 0 && cidx < m->node_count) m->nodes[cidx].parent_idx = ni;
+                }
+            }
             if (nd->mesh_idx >= 0 && nd->mesh_idx < m->mesh_count) {
                 m->total_tris += m->meshes[nd->mesh_idx].vcount / 3;
             }
@@ -13356,9 +14872,43 @@ static int32_t gl_gltf_load(const char *path) {
         m->nodes = (_CadlGltfNode *)calloc((size_t)m->node_count, sizeof(_CadlGltfNode));
         for (int32_t ni = 0; ni < m->node_count; ni++) {
             m->nodes[ni].mesh_idx = ni;
+            m->nodes[ni].skin_idx = -1;
+            m->nodes[ni].parent_idx = -1;
             m->nodes[ni].r[3] = 1.0f;
             m->nodes[ni].s[0] = m->nodes[ni].s[1] = m->nodes[ni].s[2] = 1.0f;
             m->total_tris += m->meshes[ni].vcount / 3;
+        }
+    }
+
+
+    // 2b. Parse skins (joints + inverseBindMatrices)
+    _CadlJVal *jskins = _cadl_jget(root, "skins");
+    if (jskins && jskins->type == _CJ_ARR && jskins->count > 0) {
+        m->skin_count = jskins->count;
+        m->skins = (_CadlGltfSkin *)calloc((size_t)m->skin_count, sizeof(_CadlGltfSkin));
+        for (int32_t si = 0; si < m->skin_count; si++) {
+            _CadlJVal *sk = jskins->items[si];
+            _CadlJVal *jj = _cadl_jget(sk, "joints");
+            if (!jj || jj->type != _CJ_ARR || jj->count <= 0) continue;
+            int32_t jc = jj->count;
+            m->skins[si].joint_count = jc;
+            m->skins[si].joints = (int32_t *)calloc((size_t)jc, sizeof(int32_t));
+            for (int32_t k = 0; k < jc; k++) m->skins[si].joints[k] = (int32_t)jj->items[k]->num;
+            m->skins[si].inv_bind_mats = (float *)calloc((size_t)jc * 16, sizeof(float));
+            // Initialize to identity
+            for (int32_t k = 0; k < jc; k++) {
+                float *im = &m->skins[si].inv_bind_mats[k * 16];
+                im[0] = im[5] = im[10] = im[15] = 1.0f;
+            }
+            int32_t ibm_i = _cadl_jint(sk, "inverseBindMatrices", -1);
+            if (ibm_i >= 0) {
+                float *ibms = NULL; int32_t icnt = 0, icomp = 0;
+                if (_cadl_gltf_read_accessor(root, bin_buf, bin_len, ibm_i, &ibms, &icnt, &icomp) && icomp == 16) {
+                    int32_t copy_n = icnt < jc ? icnt : jc;
+                    memcpy(m->skins[si].inv_bind_mats, ibms, (size_t)copy_n * 16 * sizeof(float));
+                }
+                free(ibms);
+            }
         }
     }
 
@@ -13459,6 +15009,434 @@ static float gl_gltf_node_y(int32_t id, int32_t node_idx, float time_sec) {
     return t[1];
 }
 
+
+// =====================================================================
+// CADL v10.4.0: Skinned Skeletal glTF Evaluator, 3D Raycast Picking & Immediate-Mode UI
+// =====================================================================
+
+static inline void _cadl_m4_ident(float out[16]) {
+    memset(out, 0, 16 * sizeof(float));
+    out[0] = out[5] = out[10] = out[15] = 1.0f;
+}
+
+static inline void _cadl_m4_mul(const float a[16], const float b[16], float out[16]) {
+    float r[16];
+    for (int col = 0; col < 4; col++) {
+        for (int row = 0; row < 4; row++) {
+            r[col * 4 + row] =
+                a[0 * 4 + row] * b[col * 4 + 0] +
+                a[1 * 4 + row] * b[col * 4 + 1] +
+                a[2 * 4 + row] * b[col * 4 + 2] +
+                a[3 * 4 + row] * b[col * 4 + 3];
+        }
+    }
+    memcpy(out, r, sizeof(r));
+}
+
+static inline void _cadl_m4_from_trs(const float t[3], const float r[4], const float s[3], float out[16]) {
+    float qx = r[0], qy = r[1], qz = r[2], qw = r[3];
+    float xx = qx * qx, yy = qy * qy, zz = qz * qz;
+    float xy = qx * qy, xz = qx * qz, yz = qy * qz;
+    float wx = qw * qx, wy = qw * qy, wz = qw * qz;
+    out[0]  = (1.0f - 2.0f * (yy + zz)) * s[0];
+    out[1]  = (2.0f * (xy + wz))        * s[0];
+    out[2]  = (2.0f * (xz - wy))        * s[0];
+    out[3]  = 0.0f;
+    out[4]  = (2.0f * (xy - wz))        * s[1];
+    out[5]  = (1.0f - 2.0f * (xx + zz)) * s[1];
+    out[6]  = (2.0f * (yz + wx))        * s[1];
+    out[7]  = 0.0f;
+    out[8]  = (2.0f * (xz + wy))        * s[2];
+    out[9]  = (2.0f * (yz - wx))        * s[2];
+    out[10] = (1.0f - 2.0f * (xx + yy)) * s[2];
+    out[11] = 0.0f;
+    out[12] = t[0];
+    out[13] = t[1];
+    out[14] = t[2];
+    out[15] = 1.0f;
+}
+
+static void _cadl_gltf_node_world_mat(_CadlGltfModel *m, int32_t ni, float time_sec, float *world_mats, uint8_t *computed) {
+    if (ni < 0 || ni >= m->node_count || computed[ni]) return;
+    computed[ni] = 1;
+    float t[3], r[4], s[3], local_m[16];
+    _cadl_gltf_eval_node(m, ni, time_sec, t, r, s);
+    _cadl_m4_from_trs(t, r, s, local_m);
+    int32_t p = m->nodes[ni].parent_idx;
+    if (p >= 0 && p < m->node_count) {
+        _cadl_gltf_node_world_mat(m, p, time_sec, world_mats, computed);
+        _cadl_m4_mul(&world_mats[p * 16], local_m, &world_mats[ni * 16]);
+    } else {
+        memcpy(&world_mats[ni * 16], local_m, sizeof(local_m));
+    }
+}
+
+static bool _cadl_gltf_eval_skin(_CadlGltfModel *m, int32_t skin_idx, int32_t mesh_idx, float time_sec) {
+    if (skin_idx < 0 || skin_idx >= m->skin_count) return false;
+    if (mesh_idx < 0 || mesh_idx >= m->mesh_count) return false;
+    _CadlGltfSkin *sk = &m->skins[skin_idx];
+    _CadlGltfMesh *mesh = &m->meshes[mesh_idx];
+    if (!mesh->is_skinned || !mesh->skinned_verts || sk->joint_count <= 0) return false;
+
+    float *world_mats = (float *)calloc((size_t)m->node_count * 16, sizeof(float));
+    uint8_t *computed = (uint8_t *)calloc((size_t)m->node_count, sizeof(uint8_t));
+    float *joint_mats = (float *)calloc((size_t)sk->joint_count * 16, sizeof(float));
+    if (!world_mats || !computed || !joint_mats) {
+        free(world_mats); free(computed); free(joint_mats);
+        return false;
+    }
+
+    for (int32_t j = 0; j < sk->joint_count; j++) {
+        int32_t jnode = sk->joints[j];
+        if (jnode >= 0 && jnode < m->node_count) {
+            _cadl_gltf_node_world_mat(m, jnode, time_sec, world_mats, computed);
+            _cadl_m4_mul(&world_mats[jnode * 16], &sk->inv_bind_mats[j * 16], &joint_mats[j * 16]);
+        } else {
+            _cadl_m4_ident(&joint_mats[j * 16]);
+        }
+    }
+
+    for (int32_t vi = 0; vi < mesh->vcount; vi++) {
+        const float *src_v = &mesh->verts[vi * 8];
+        float *dst_v = &mesh->skinned_verts[vi * 8];
+        float px = src_v[0], py = src_v[1], pz = src_v[2];
+        float nx = src_v[3], ny = src_v[4], nz = src_v[5];
+        float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+        float onx = 0.0f, ony = 0.0f, onz = 0.0f;
+        for (int k = 0; k < 4; k++) {
+            float w = mesh->weights[vi * 4 + k];
+            if (w <= 1e-6f) continue;
+            int32_t ji = (int32_t)mesh->joints[vi * 4 + k];
+            if (ji < 0 || ji >= sk->joint_count) ji = 0;
+            const float *jm = &joint_mats[ji * 16];
+            ox  += w * (jm[0]*px + jm[4]*py + jm[8]*pz  + jm[12]);
+            oy  += w * (jm[1]*px + jm[5]*py + jm[9]*pz  + jm[13]);
+            oz  += w * (jm[2]*px + jm[6]*py + jm[10]*pz + jm[14]);
+            onx += w * (jm[0]*nx + jm[4]*ny + jm[8]*nz);
+            ony += w * (jm[1]*nx + jm[5]*ny + jm[9]*nz);
+            onz += w * (jm[2]*nx + jm[6]*ny + jm[10]*nz);
+        }
+        float nl = sqrtf(onx*onx + ony*ony + onz*onz);
+        if (nl > 1e-6f) { onx /= nl; ony /= nl; onz /= nl; } else { onx = 0.0f; ony = 1.0f; onz = 0.0f; }
+        dst_v[0] = ox;  dst_v[1] = oy;  dst_v[2] = oz;
+        dst_v[3] = onx; dst_v[4] = ony; dst_v[5] = onz;
+        dst_v[6] = src_v[6];
+        dst_v[7] = src_v[7];
+    }
+
+    free(world_mats);
+    free(computed);
+    free(joint_mats);
+    return true;
+}
+
+static inline int32_t gl_gltf_joints(int32_t id) {
+    if (id <= 0 || id > _cadl_gltf_count) return 0;
+    _CadlGltfModel *m = &_cadl_gltfs[id - 1];
+    return (m->skin_count > 0 && m->skins) ? m->skins[0].joint_count : 0;
+}
+
+static inline bool gl_gltf_is_skinned(int32_t id) {
+    if (id <= 0 || id > _cadl_gltf_count) return false;
+    _CadlGltfModel *m = &_cadl_gltfs[id - 1];
+    if (m->skin_count <= 0) return false;
+    for (int32_t ni = 0; ni < m->node_count; ni++) {
+        int32_t mi = m->nodes[ni].mesh_idx;
+        if (m->nodes[ni].skin_idx >= 0 && mi >= 0 && mi < m->mesh_count && m->meshes[mi].is_skinned) return true;
+    }
+    return false;
+}
+
+static float _cadl_gltf_skinned_coord(int32_t id, float time_sec, int32_t vert_idx, int axis) {
+    if (id <= 0 || id > _cadl_gltf_count) return 0.0f;
+    _CadlGltfModel *m = &_cadl_gltfs[id - 1];
+    for (int32_t ni = 0; ni < m->node_count; ni++) {
+        int32_t si = m->nodes[ni].skin_idx;
+        int32_t mi = m->nodes[ni].mesh_idx;
+        if (si >= 0 && mi >= 0 && mi < m->mesh_count && m->meshes[mi].is_skinned) {
+            if (vert_idx < 0 || vert_idx >= m->meshes[mi].vcount) return 0.0f;
+            if (_cadl_gltf_eval_skin(m, si, mi, time_sec)) {
+                return m->meshes[mi].skinned_verts[vert_idx * 8 + axis];
+            }
+        }
+    }
+    return 0.0f;
+}
+
+static inline float gl_gltf_skinned_pos_x(int32_t id, float time_sec, int32_t vert_idx) { return _cadl_gltf_skinned_coord(id, time_sec, vert_idx, 0); }
+static inline float gl_gltf_skinned_pos_y(int32_t id, float time_sec, int32_t vert_idx) { return _cadl_gltf_skinned_coord(id, time_sec, vert_idx, 1); }
+static inline float gl_gltf_skinned_pos_z(int32_t id, float time_sec, int32_t vert_idx) { return _cadl_gltf_skinned_coord(id, time_sec, vert_idx, 2); }
+
+// --- 3D Raycast Picking (Screen-to-World, Sphere, AABB, Terrain) ---
+static float _cadl_ray_o[3] = {0.0f, 0.0f, 0.0f};
+static float _cadl_ray_d[3] = {0.0f, 0.0f, -1.0f};
+static float _cadl_ray_hit[3] = {0.0f, 0.0f, 0.0f};
+
+static inline void ray_set(float ox, float oy, float oz, float dx, float dy, float dz) {
+    _cadl_ray_o[0] = ox; _cadl_ray_o[1] = oy; _cadl_ray_o[2] = oz;
+    float l = sqrtf(dx*dx + dy*dy + dz*dz);
+    if (l < 1e-6f) { dx = 0.0f; dy = 0.0f; dz = -1.0f; l = 1.0f; }
+    _cadl_ray_d[0] = dx / l; _cadl_ray_d[1] = dy / l; _cadl_ray_d[2] = dz / l;
+}
+
+static inline void ray_from_screen(float mx, float my) {
+    float w = (float)(_cadl_gl_w > 0 ? _cadl_gl_w : 1280);
+    float h = (float)(_cadl_gl_h > 0 ? _cadl_gl_h : 720);
+    float ndc_x = (2.0f * mx / w) - 1.0f;
+    float ndc_y = 1.0f - (2.0f * my / h);
+    float px = ndc_x * _cadl_cam_aspect * _cadl_cam_tan_half_fov;
+    float py = ndc_y * _cadl_cam_tan_half_fov;
+    float dx = _cadl_cam_fwd[0] + _cadl_cam_right[0] * px + _cadl_cam_up[0] * py;
+    float dy = _cadl_cam_fwd[1] + _cadl_cam_right[1] * px + _cadl_cam_up[1] * py;
+    float dz = _cadl_cam_fwd[2] + _cadl_cam_right[2] * px + _cadl_cam_up[2] * py;
+    ray_set(_cadl_cam_eye[0], _cadl_cam_eye[1], _cadl_cam_eye[2], dx, dy, dz);
+}
+
+static inline float ray_origin_x(void) { return _cadl_ray_o[0]; }
+static inline float ray_origin_y(void) { return _cadl_ray_o[1]; }
+static inline float ray_origin_z(void) { return _cadl_ray_o[2]; }
+static inline float ray_dir_x(void) { return _cadl_ray_d[0]; }
+static inline float ray_dir_y(void) { return _cadl_ray_d[1]; }
+static inline float ray_dir_z(void) { return _cadl_ray_d[2]; }
+static inline float ray_hit_x(void) { return _cadl_ray_hit[0]; }
+static inline float ray_hit_y(void) { return _cadl_ray_hit[1]; }
+static inline float ray_hit_z(void) { return _cadl_ray_hit[2]; }
+
+static inline float ray_hit_sphere(float cx, float cy, float cz, float radius) {
+    float ocx = _cadl_ray_o[0] - cx;
+    float ocy = _cadl_ray_o[1] - cy;
+    float ocz = _cadl_ray_o[2] - cz;
+    float b = ocx*_cadl_ray_d[0] + ocy*_cadl_ray_d[1] + ocz*_cadl_ray_d[2];
+    float c = ocx*ocx + ocy*ocy + ocz*ocz - radius*radius;
+    float disc = b*b - c;
+    if (disc < 0.0f) return -1.0f;
+    float sq = sqrtf(disc);
+    float t = -b - sq;
+    if (t < 0.0f) t = -b + sq;
+    if (t < 0.0f) return -1.0f;
+    _cadl_ray_hit[0] = _cadl_ray_o[0] + _cadl_ray_d[0] * t;
+    _cadl_ray_hit[1] = _cadl_ray_o[1] + _cadl_ray_d[1] * t;
+    _cadl_ray_hit[2] = _cadl_ray_o[2] + _cadl_ray_d[2] * t;
+    return t;
+}
+
+static inline float ray_hit_aabb(float min_x, float min_y, float min_z, float max_x, float max_y, float max_z) {
+    float tmin = 0.0f, tmax = 1e30f;
+    float bmin[3] = {min_x, min_y, min_z};
+    float bmax[3] = {max_x, max_y, max_z};
+    for (int i = 0; i < 3; i++) {
+        if (fabsf(_cadl_ray_d[i]) < 1e-8f) {
+            if (_cadl_ray_o[i] < bmin[i] || _cadl_ray_o[i] > bmax[i]) return -1.0f;
+        } else {
+            float inv_d = 1.0f / _cadl_ray_d[i];
+            float t1 = (bmin[i] - _cadl_ray_o[i]) * inv_d;
+            float t2 = (bmax[i] - _cadl_ray_o[i]) * inv_d;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            if (t1 > tmin) tmin = t1;
+            if (t2 < tmax) tmax = t2;
+            if (tmin > tmax) return -1.0f;
+        }
+    }
+    if (tmax < 0.0f) return -1.0f;
+    float t = tmin >= 0.0f ? tmin : tmax;
+    _cadl_ray_hit[0] = _cadl_ray_o[0] + _cadl_ray_d[0] * t;
+    _cadl_ray_hit[1] = _cadl_ray_o[1] + _cadl_ray_d[1] * t;
+    _cadl_ray_hit[2] = _cadl_ray_o[2] + _cadl_ray_d[2] * t;
+    return t;
+}
+
+static inline float ray_hit_terrain(float scale, float amp, float max_dist) {
+    if (max_dist <= 0.0f) return -1.0f;
+    float step = max_dist / 128.0f;
+    if (step < 0.15f) step = 0.15f;
+    float prev_t = 0.0f;
+    float prev_diff = _cadl_ray_o[1] - gl_terrain_height(_cadl_ray_o[0], _cadl_ray_o[2], scale, amp);
+    for (float t = step; t <= max_dist; t += step) {
+        float px = _cadl_ray_o[0] + _cadl_ray_d[0] * t;
+        float py = _cadl_ray_o[1] + _cadl_ray_d[1] * t;
+        float pz = _cadl_ray_o[2] + _cadl_ray_d[2] * t;
+        float diff = py - gl_terrain_height(px, pz, scale, amp);
+        if (diff <= 0.0f && prev_diff >= 0.0f) {
+            float lo = prev_t, hi = t;
+            for (int it = 0; it < 10; it++) {
+                float mid = 0.5f * (lo + hi);
+                float mx = _cadl_ray_o[0] + _cadl_ray_d[0] * mid;
+                float my = _cadl_ray_o[1] + _cadl_ray_d[1] * mid;
+                float mz = _cadl_ray_o[2] + _cadl_ray_d[2] * mid;
+                if (my - gl_terrain_height(mx, mz, scale, amp) > 0.0f) lo = mid; else hi = mid;
+            }
+            float ht = 0.5f * (lo + hi);
+            _cadl_ray_hit[0] = _cadl_ray_o[0] + _cadl_ray_d[0] * ht;
+            _cadl_ray_hit[1] = gl_terrain_height(_cadl_ray_hit[0], _cadl_ray_o[2] + _cadl_ray_d[2] * ht, scale, amp);
+            _cadl_ray_hit[2] = _cadl_ray_o[2] + _cadl_ray_d[2] * ht;
+            return ht;
+        }
+        prev_t = t;
+        prev_diff = diff;
+    }
+    return -1.0f;
+}
+
+// --- Immediate-Mode UI Widgets (ui_panel, ui_button, ui_slider, ui_checkbox) ---
+static float _cadl_ui_mx = 0.0f;
+static float _cadl_ui_my = 0.0f;
+static bool _cadl_ui_down = false;
+static bool _cadl_ui_prev_down = false;
+static bool _cadl_ui_just_pressed = false;
+static bool _cadl_ui_wants_mouse = false;
+static bool _cadl_ui_sim_active = false;
+static float _cadl_ui_sim_mx = 0.0f;
+static float _cadl_ui_sim_my = 0.0f;
+static bool _cadl_ui_sim_down = false;
+static uint32_t _cadl_ui_active_id = 0;
+
+static inline uint32_t _cadl_ui_hash(const char *s, float x, float y) {
+    uint32_t h = 2166136261u;
+    if (s) {
+        for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+            h ^= *p;
+            h *= 16777619u;
+        }
+    }
+    h ^= (uint32_t)((int32_t)x * 73856093u) ^ (uint32_t)((int32_t)y * 19349663u);
+    return h ? h : 1u;
+}
+
+static inline bool _cadl_ui_in_rect(float mx, float my, float x, float y, float w, float h) {
+    return mx >= x && mx <= x + w && my >= y && my <= y + h;
+}
+
+static inline void ui_set_input(float mx, float my, bool down) {
+    _cadl_ui_sim_active = true;
+    _cadl_ui_sim_mx = mx;
+    _cadl_ui_sim_my = my;
+    _cadl_ui_sim_down = down;
+}
+
+static inline void ui_clear_input(void) {
+    _cadl_ui_sim_active = false;
+}
+
+static inline void ui_begin(void) {
+    gl_hud_begin();
+    if (_cadl_ui_sim_active) {
+        _cadl_ui_mx = _cadl_ui_sim_mx;
+        _cadl_ui_my = _cadl_ui_sim_my;
+        _cadl_ui_down = _cadl_ui_sim_down;
+    } else {
+        _cadl_ui_mx = mouse_x();
+        _cadl_ui_my = mouse_y();
+        _cadl_ui_down = mouse_left();
+    }
+    _cadl_ui_just_pressed = _cadl_ui_down && !_cadl_ui_prev_down;
+    _cadl_ui_wants_mouse = false;
+    if (!_cadl_ui_down) _cadl_ui_active_id = 0;
+}
+
+static inline void ui_end(void) {
+    _cadl_ui_prev_down = _cadl_ui_down;
+    gl_hud_end();
+}
+
+static inline bool ui_wants_mouse(void) {
+    return _cadl_ui_wants_mouse || _cadl_ui_active_id != 0;
+}
+
+static inline void ui_panel(const char *title, float x, float y, float w, float h) {
+    if (_cadl_ui_in_rect(_cadl_ui_mx, _cadl_ui_my, x, y, w, h)) _cadl_ui_wants_mouse = true;
+#if defined(_WIN32) && !defined(CADL_HEADLESS)
+    gl_rect2d(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, 0x2E3D58);
+    gl_rect2d(x, y, w, h, 0x131926);
+    gl_rect2d(x, y, w, 28.0f, 0x1D283D);
+    gl_rect2d(x, y + 27.0f, w, 1.0f, 0x38BDF8);
+    if (title && title[0]) {
+        gl_text(title, x + 10.0f, y + 8.0f, 1.6f, 0xE2E8F0);
+    }
+#else
+    (void)title;
+#endif
+}
+
+static inline void ui_label(const char *text, float x, float y, int32_t rgb) {
+#if defined(_WIN32) && !defined(CADL_HEADLESS)
+    if (text && text[0]) gl_text(text, x, y, 1.5f, rgb);
+#else
+    (void)text; (void)x; (void)y; (void)rgb;
+#endif
+}
+
+static inline bool ui_button(const char *label, float x, float y, float w, float h) {
+    bool hov = _cadl_ui_in_rect(_cadl_ui_mx, _cadl_ui_my, x, y, w, h);
+    if (hov) _cadl_ui_wants_mouse = true;
+    bool clicked = hov && _cadl_ui_just_pressed;
+#if defined(_WIN32) && !defined(CADL_HEADLESS)
+    int32_t bg = (hov && _cadl_ui_down) ? 0x0284C7 : (hov ? 0x2563EB : 0x1E293B);
+    int32_t brd = hov ? 0x38BDF8 : 0x334155;
+    gl_rect2d(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, brd);
+    gl_rect2d(x, y, w, h, bg);
+    if (label && label[0]) {
+        float ty = floorf(y + (h - 11.0f) * 0.5f);
+        gl_text(label, x + 10.0f, ty, 1.5f, 0xF8FAFC);
+    }
+#else
+    (void)label;
+#endif
+    return clicked;
+}
+
+static inline float ui_slider(const char *label, float x, float y, float w, float val, float min_v, float max_v) {
+    float track_y = y + 18.0f;
+    float track_h = 12.0f;
+    uint32_t wid = _cadl_ui_hash(label, x, y);
+    bool hov = _cadl_ui_in_rect(_cadl_ui_mx, _cadl_ui_my, x, track_y - 4.0f, w, track_h + 8.0f);
+    if (hov) _cadl_ui_wants_mouse = true;
+    if (hov && _cadl_ui_just_pressed) _cadl_ui_active_id = wid;
+    float out_v = val;
+    if (out_v < min_v) out_v = min_v;
+    if (out_v > max_v) out_v = max_v;
+    if (_cadl_ui_active_id == wid && _cadl_ui_down && w > 1.0f) {
+        float t = (_cadl_ui_mx - x) / w;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+        out_v = min_v + t * (max_v - min_v);
+    }
+#if defined(_WIN32) && !defined(CADL_HEADLESS)
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s: %.2f", label ? label : "", out_v);
+    gl_text(buf, x, y, 1.4f, 0xCBD5E1);
+    float ratio = (max_v > min_v) ? (out_v - min_v) / (max_v - min_v) : 0.0f;
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+    gl_rect2d(x, track_y, w, track_h, 0x0F172A);
+    gl_rect2d(x, track_y, w * ratio, track_h, 0x38BDF8);
+    float kx = x + w * ratio - 5.0f;
+    gl_rect2d(kx, track_y - 2.0f, 10.0f, track_h + 4.0f, (_cadl_ui_active_id == wid || hov) ? 0xF8FAFC : 0x94A3B8);
+#endif
+    return out_v;
+}
+
+static inline bool ui_checkbox(const char *label, float x, float y, bool checked) {
+    float box = 18.0f;
+    float hit_w = box + 140.0f;
+    bool hov = _cadl_ui_in_rect(_cadl_ui_mx, _cadl_ui_my, x, y, hit_w, box);
+    if (hov) _cadl_ui_wants_mouse = true;
+    bool out_c = checked;
+    if (hov && _cadl_ui_just_pressed) out_c = !out_c;
+#if defined(_WIN32) && !defined(CADL_HEADLESS)
+    gl_rect2d(x - 1.0f, y - 1.0f, box + 2.0f, box + 2.0f, hov ? 0x38BDF8 : 0x475569);
+    gl_rect2d(x, y, box, box, 0x0F172A);
+    if (out_c) {
+        gl_rect2d(x + 3.0f, y + 3.0f, box - 6.0f, box - 6.0f, 0x22C55E);
+    }
+    if (label && label[0]) {
+        gl_text(label, x + box + 8.0f, y + 3.0f, 1.5f, 0xE2E8F0);
+    }
+#else
+    (void)label;
+#endif
+    return out_c;
+}
+
 static void gl_gltf_draw_anim(int32_t id, float time_sec, float x, float y, float z, float scale, float rx, float ry, float rz, int32_t rgb, int32_t tex_id) {
 #if defined(_WIN32) && !defined(CADL_HEADLESS)
     if (id <= 0 || id > _cadl_gltf_count) return;
@@ -13478,6 +15456,15 @@ static void gl_gltf_draw_anim(int32_t id, float time_sec, float x, float y, floa
     for (int32_t ni = 0; ni < m->node_count; ni++) {
         int32_t mi = m->nodes[ni].mesh_idx;
         if (mi < 0 || mi >= m->mesh_count || m->meshes[mi].vcount <= 0) continue;
+        int32_t si = m->nodes[ni].skin_idx;
+        if (si >= 0 && m->meshes[mi].is_skinned && _cadl_gltf_eval_skin(m, si, mi, time_sec)) {
+            float *v = m->meshes[mi].skinned_verts;
+            glVertexPointer(3, GL_FLOAT, stride, v);
+            glNormalPointer(GL_FLOAT, stride, v + 3);
+            glTexCoordPointer(2, GL_FLOAT, stride, v + 6);
+            glDrawArrays(GL_TRIANGLES, 0, m->meshes[mi].vcount);
+            continue;
+        }
         float t[3], r[4], s[3];
         _cadl_gltf_eval_node(m, ni, time_sec, t, r, s);
         float qx = r[0], qy = r[1], qz = r[2], qw = r[3];
@@ -13512,9 +15499,235 @@ static inline void gl_gltf_draw(int32_t id, float x, float y, float z, float sca
     gl_gltf_draw_anim(id, 0.0f, x, y, z, scale, rx, ry, rz, rgb, tex_id);
 }
 
+// =====================================================================
+// CADL v10.3.0: Live DLL/SO Hot-Reload & Persistent State Block Runtime
+// =====================================================================
+#ifndef _WIN32
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
+typedef struct {
+    int32_t cap;
+    double *slots;
+} _CadlHotState;
 
+static inline void *hot_state_alloc(int32_t slots) {
+    if (slots < 1) slots = 1;
+    _CadlHotState *st = (_CadlHotState *)calloc(1, sizeof(_CadlHotState));
+    if (!st) return NULL;
+    st->cap = slots;
+    st->slots = (double *)calloc((size_t)slots, sizeof(double));
+    return (void *)st;
+}
 
+static inline void hot_state_free(void *p) {
+    if (!p) return;
+    _CadlHotState *st = (_CadlHotState *)p;
+    free(st->slots);
+    free(st);
+}
+
+static inline int32_t hot_state_get_i32(void *p, int32_t idx) {
+    if (!p) return 0;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return 0;
+    return (int32_t)st->slots[idx];
+}
+
+static inline void hot_state_set_i32(void *p, int32_t idx, int32_t val) {
+    if (!p) return;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return;
+    st->slots[idx] = (double)val;
+}
+
+static inline float hot_state_get_f32(void *p, int32_t idx) {
+    if (!p) return 0.0f;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return 0.0f;
+    return (float)st->slots[idx];
+}
+
+static inline void hot_state_set_f32(void *p, int32_t idx, float val) {
+    if (!p) return;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return;
+    st->slots[idx] = (double)val;
+}
+
+typedef struct {
+    char src_path[512];
+    char shadow_path[560];
+    void *handle;
+    int64_t last_mtime;
+    int64_t last_size;
+    int32_t version;
+    int32_t seq;
+} _CadlHotLib;
+
+static inline int _cadl_hot_stat(const char *path, int64_t *out_mtime, int64_t *out_size) {
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return 0;
+    uint64_t mt = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
+    uint64_t sz = ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
+    *out_mtime = (int64_t)mt;
+    *out_size = (int64_t)sz;
+    return 1;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    *out_mtime = (int64_t)st.st_mtime;
+    *out_size = (int64_t)st.st_size;
+    return 1;
+#endif
+}
+
+static inline int _cadl_hot_copy_file(const char *src, const char *dst) {
+#ifdef _WIN32
+    return CopyFileA(src, dst, FALSE) ? 1 : 0;
+#else
+    FILE *in = fopen(src, "rb");
+    if (!in) return 0;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return 0; }
+    char buf[16384];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); return 0; }
+    }
+    fclose(in);
+    fclose(out);
+    return 1;
+#endif
+}
+
+static inline void _cadl_hot_unload_only(_CadlHotLib *lib) {
+    if (!lib) return;
+    if (lib->handle) {
+#ifdef _WIN32
+        FreeLibrary((HMODULE)lib->handle);
+#else
+        dlclose(lib->handle);
+#endif
+        lib->handle = NULL;
+    }
+    if (lib->shadow_path[0]) {
+#ifdef _WIN32
+        DeleteFileA(lib->shadow_path);
+#else
+        remove(lib->shadow_path);
+#endif
+        lib->shadow_path[0] = '\0';
+    }
+}
+
+static inline int _cadl_hot_load_now(_CadlHotLib *lib) {
+    int64_t mt = 0, sz = 0;
+    if (!_cadl_hot_stat(lib->src_path, &mt, &sz) || sz <= 0) return 0;
+    int32_t next_seq = lib->seq + 1;
+    char new_shadow[560];
+#ifdef _WIN32
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+    snprintf(new_shadow, sizeof(new_shadow), "%s.hot_%lu_%d.dll", lib->src_path, pid, next_seq);
+#else
+    unsigned long pid = (unsigned long)getpid();
+    snprintf(new_shadow, sizeof(new_shadow), "%s.hot_%lu_%d.so", lib->src_path, pid, next_seq);
+#endif
+    if (!_cadl_hot_copy_file(lib->src_path, new_shadow)) return 0;
+#ifdef _WIN32
+    void *h = (void *)LoadLibraryA(new_shadow);
+#else
+    void *h = dlopen(new_shadow, RTLD_NOW | RTLD_LOCAL);
+#endif
+    if (!h) {
+#ifdef _WIN32
+        DeleteFileA(new_shadow);
+#else
+        remove(new_shadow);
+#endif
+        return 0;
+    }
+    _cadl_hot_unload_only(lib);
+    lib->handle = h;
+    snprintf(lib->shadow_path, sizeof(lib->shadow_path), "%s", new_shadow);
+    lib->last_mtime = mt;
+    lib->last_size = sz;
+    lib->seq = next_seq;
+    lib->version += 1;
+    return 1;
+}
+
+static inline void *hot_open(const char *path) {
+    if (!path || !path[0]) return NULL;
+    _CadlHotLib *lib = (_CadlHotLib *)calloc(1, sizeof(_CadlHotLib));
+    if (!lib) return NULL;
+    snprintf(lib->src_path, sizeof(lib->src_path), "%s", path);
+    if (!_cadl_hot_load_now(lib)) {
+        free(lib);
+        return NULL;
+    }
+    return (void *)lib;
+}
+
+static inline bool hot_reload(void *p) {
+    if (!p) return false;
+    _CadlHotLib *lib = (_CadlHotLib *)p;
+    int64_t mt = 0, sz = 0;
+    if (!_cadl_hot_stat(lib->src_path, &mt, &sz) || sz <= 0) return false;
+    if (mt == lib->last_mtime && sz == lib->last_size) return false;
+    return _cadl_hot_load_now(lib) ? true : false;
+}
+
+static inline bool hot_force_reload(void *p) {
+    if (!p) return false;
+    _CadlHotLib *lib = (_CadlHotLib *)p;
+    return _cadl_hot_load_now(lib) ? true : false;
+}
+
+static inline int32_t hot_version(void *p) {
+    if (!p) return 0;
+    return ((_CadlHotLib *)p)->version;
+}
+
+static inline void *_cadl_hot_sym(_CadlHotLib *lib, const char *name) {
+    if (!lib || !lib->handle || !name) return NULL;
+#ifdef _WIN32
+    return (void *)GetProcAddress((HMODULE)lib->handle, name);
+#else
+    return dlsym(lib->handle, name);
+#endif
+}
+
+static inline int32_t hot_call_i32(void *p, const char *name, int32_t arg) {
+    typedef int32_t (*_fn_t)(int32_t);
+    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
+    if (!sym) return 0;
+    return ((_fn_t)sym)(arg);
+}
+
+static inline float hot_call_f32(void *p, const char *name, float arg) {
+    typedef float (*_fn_t)(float);
+    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
+    if (!sym) return 0.0f;
+    return ((_fn_t)sym)(arg);
+}
+
+static inline int32_t hot_call_state(void *p, const char *name, void *state, float dt) {
+    typedef int32_t (*_fn_t)(void *, float);
+    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
+    if (!sym) return 0;
+    return ((_fn_t)sym)(state, dt);
+}
+
+static inline void hot_close(void *p) {
+    if (!p) return;
+    _CadlHotLib *lib = (_CadlHotLib *)p;
+    _cadl_hot_unload_only(lib);
+    free(lib);
+}
 
 """
 
@@ -13530,7 +15743,11 @@ class CCodegen:
         impls: Optional[List[ImplDecl]] = None,
         debug: bool = False,
         consts: Optional[List[ConstDecl]] = None,
+        shared: bool = False,
     ):
+        self.shared: bool = shared
+        self.split_header: str = ""
+        self.module_units: List[Tuple[str, str]] = []
         self.const_decls: List[ConstDecl] = list(_LAST_LOADED_CONSTS) if consts is None else list(consts)
         self.consts: Dict[str, str] = {c.name: c.type_name for c in self.const_decls}
         self.enums = {e.name: e for e in enums}
@@ -13960,10 +16177,42 @@ class CCodegen:
         if self.debug:
             self.lines.append("#define CADL_DEBUG 1")
         self.lines.append(C_RUNTIME_HEADER)
+        _hdr_start_idx = len(self.lines)
+        if self.shared:
+            self.emit("#ifdef _WIN32")
+            self.emit("#define CADL_EXPORT __declspec(dllexport)")
+            self.emit("#else")
+            self.emit('#define CADL_EXPORT __attribute__((visibility("default")))')
+            self.emit("#endif")
+            self.emit()
+
+        # CADL v10.2.0: Emit automatic C header #includes and C enum/struct tag bridges
+        if _LAST_C_IMPORTS["headers"]:
+            self.emit("// Automatic C header interop includes")
+            for h_spec, is_sys in _LAST_C_IMPORTS["headers"]:
+                if is_sys:
+                    self.emit(f"#include <{h_spec}>")
+                else:
+                    norm_h = h_spec.replace("\\", "/")
+                    self.emit(f'#include "{norm_h}"')
+            for s in self.structs.values():
+                if getattr(s, "is_c_import", False) and not getattr(s, "c_is_typedef", False):
+                    self.emit(f"typedef struct {s.name} {s.name};")
+            for e in self.enums.values():
+                if getattr(e, "is_c_import", False):
+                    if not getattr(e, "c_is_typedef", False):
+                        self.emit(f"typedef enum {e.name} {e.name};")
+                    for v in e.variants:
+                        self.emit(f"#ifndef {e.name}_{v}")
+                        self.emit(f"#define {e.name}_{v} {v}")
+                        self.emit("#endif")
+            self.emit()
 
         # Emit plain unit enums first (zero-overhead C enum)
         has_unit_enum = False
         for e in self.enums.values():
+            if getattr(e, "is_c_import", False):
+                continue
             if not e.is_tagged():
                 variants_c = ", ".join(f"{e.name}_{v}" for v in e.variants)
                 self.emit(f"typedef enum {{ {variants_c} }} {e.name};")
@@ -13973,6 +16222,8 @@ class CCodegen:
 
         # Forward-declare all user structs so fn(...) types can reference them before struct bodies
         for s in self.structs.values():
+            if getattr(s, "is_c_import", False):
+                continue
             self.emit(f"typedef struct {s.name} {s.name};")
         for tname in self.traits:
             self.emit(f"typedef struct _CadlVTable_{tname} _CadlVTable_{tname};")
@@ -14128,13 +16379,14 @@ class CCodegen:
 
         # Emit structs & SoA twins
         for s in self.structs.values():
-            self.emit(f"struct {s.name} {{")
-            self.indent += 1
-            for fname, ftype in s.fields:
-                self.emit(f"{self.c_type(ftype)} {fname};")
-            self.indent -= 1
-            self.emit("};")
-            self.emit()
+            if not getattr(s, "is_c_import", False):
+                self.emit(f"struct {s.name} {{")
+                self.indent += 1
+                for fname, ftype in s.fields:
+                    self.emit(f"{self.c_type(ftype)} {fname};")
+                self.indent -= 1
+                self.emit("};")
+                self.emit()
 
             self.emit("typedef struct {")
             self.indent += 1
@@ -14598,9 +16850,9 @@ class CCodegen:
             self.emit("}")
             self.emit()
 
-        # Emit extern "C" declarations (skipping symbols already in included standard headers)
+        # Emit extern "C" declarations (skipping symbols already in included standard/C headers)
         for ex in self.externs.values():
-            if ex.name in ALREADY_DECLARED_C:
+            if ex.name in ALREADY_DECLARED_C or getattr(ex, "is_c_import", False):
                 continue
             params_c = [
                 f"{self.c_type(f'soa<{p.type_name}>' if p.is_soa else p.type_name)} {p.name}"
@@ -14634,7 +16886,8 @@ class CCodegen:
                     ptr_star = "*" if (p.is_mut and p.name == "self") else ""
                     params_c.append(f"{self.c_type(cadl_t)} {ptr_star}{p.name}")
                 sig = ", ".join(params_c) if params_c else "void"
-                self.emit(f"{self.c_type(fn.ret_type)} {fn.name}({sig});")
+                exp_pfx = "CADL_EXPORT " if (self.shared and getattr(fn, "is_pub", False)) else ""
+                self.emit(f"{exp_pfx}{self.c_type(fn.ret_type)} {fn.name}({sig});")
         self.emit()
 
         # Interface/Trait vtables, dynamic dispatch helpers, thunks, and boxing constructors
@@ -14678,11 +16931,39 @@ class CCodegen:
             self.emit()
 
         _fn_insert_idx = len(self.lines)
+        self.split_header = "\n".join(self.lines[_hdr_start_idx:_fn_insert_idx]) + "\n"
+
+        # Emit functions while partitioning into per-module translation units for incremental .o caching
+        _STATEFUL_RT_RE = re.compile(
+            r"\b(?:_cadl_gl_|_cadl_win_|_cadl_audio_|_cadl_keys|_cadl_mouse|_cadl_argc|_cadl_argv|_cadl_dbg_|cadl_dbg_|win_|gl_|audio_|key_|mouse_|net_|http_|ray_|ui_)"
+        )
+        _mod_chunks: Dict[str, List[str]] = {}
+        _main_chunks: List[str] = []
         for fn in self.funcs.values():
+            if self.shared and fn.name == "main":
+                continue
+            _before_len = len(self.lines)
+            _before_hoist = len(self.hoisted_fns)
             self.emit_fn(fn)
+            fn_code = "\n".join(self.lines[_before_len:]) + "\n"
+            has_new_hoist = len(self.hoisted_fns) > _before_hoist
+            fn_mod = getattr(fn, "filename", "") or "main"
+            if fn.name == "main" or has_new_hoist or self.debug or _STATEFUL_RT_RE.search(fn_code):
+                _main_chunks.append(fn_code)
+            else:
+                _mod_chunks.setdefault(fn_mod, []).append(fn_code)
+
         if self.hoisted_fns:
             self.lines[_fn_insert_idx:_fn_insert_idx] = self.hoisted_fns + [""]
             self.emit()
+            _main_chunks.insert(0, "\n".join(self.hoisted_fns) + "\n")
+
+        self.module_units = []
+        for mfile, chunks in _mod_chunks.items():
+            mstem = re.sub(r"[^A-Za-z0-9_]+", "_", os.path.splitext(os.path.basename(mfile))[0] or "mod")
+            self.module_units.append((f"mod_{mstem}", "\n".join(chunks)))
+        if _main_chunks or not self.module_units:
+            self.module_units.append(("mod_entry", "\n".join(_main_chunks)))
 
         return "\n".join(self.lines) + "\n"
 
@@ -14708,7 +16989,8 @@ class CCodegen:
                 else:
                     params_c.append(f"{self.c_type(cadl_t)} {p.name}")
             sig = ", ".join(params_c) if params_c else "void"
-            self.emit(f"{self.c_type(fn.ret_type)} {fn.name}({sig}) {{")
+            exp_pfx = "CADL_EXPORT " if (self.shared and getattr(fn, "is_pub", False)) else ""
+            self.emit(f"{exp_pfx}{self.c_type(fn.ret_type)} {fn.name}({sig}) {{")
 
         self.current_fn_ret = "i32" if fn.name == "main" else fn.ret_type
         self.indent += 1
@@ -14762,7 +17044,12 @@ class CCodegen:
             rhs_c = self._emit_coerced(stmt.expr, inferred)
             self.set_var(stmt.name, inferred)
             self.emit(f"{self.c_type(inferred)} {stmt.name} = {rhs_c};")
-            if not isinstance(stmt.expr, (Ident, FieldAccess, IndexAccess)):
+            if isinstance(stmt.expr, Ident) and self._is_heap_container(inferred):
+                was_owned = any(vn == stmt.expr.name for sc in self.auto_free_stack for vn, _ in sc)
+                if was_owned:
+                    self._mark_escaped(stmt.expr.name)
+                    self._register_owned(stmt.name, inferred)
+            elif not isinstance(stmt.expr, (Ident, FieldAccess, IndexAccess)):
                 self._register_owned(stmt.name, inferred)
 
         elif isinstance(stmt, ArenaStmt):
@@ -14785,6 +17072,10 @@ class CCodegen:
             if stmt.op == "=" and isinstance(stmt.expr, Ident):
                 self._mark_escaped(stmt.expr.name)
             lt = self.infer_type(stmt.target)
+            if stmt.op == "=" and isinstance(stmt.target, Ident) and self._is_heap_container(lt):
+                already_reg = any(vn == stmt.target.name for sc in self.auto_free_stack for vn, _ in sc)
+                if not already_reg:
+                    self._register_owned(stmt.target.name, lt)
             if stmt.op in ("+=", "-=", "*=", "/=", "%=") and lt not in NUMERIC_TYPES:
                 mname = _BINOP_METHOD.get(stmt.op[0])
                 if mname and (lt, mname) in self.methods:
@@ -16457,15 +18748,23 @@ def compile_native(
             flags.append("-fsanitize=address,undefined")
         if use_openmp:
             flags.append("-fopenmp")
-        flags += [c_path, "-o", out_bin]
+        for inc_dir in _LAST_C_IMPORTS["include_dirs"]:
+            flags.extend(["-I", inc_dir])
+        flags.append(c_path)
+        for c_src_file in _LAST_C_IMPORTS["c_sources"]:
+            flags.append(c_src_file)
+        flags += ["-o", out_bin]
         if os.name == "nt":
             flags += ["-mstackrealign", "-lgdi32", "-luser32", "-lwinmm", "-lws2_32", "-lwinhttp", "-lopengl32", "-ladvapi32", "-lm"]
             if no_console:
                 flags.append("-mwindows")
         else:
-            flags += ["-lm", "-pthread"]
+            flags += ["-lm", "-pthread", "-ldl"]
         if extra_libs:
             flags.extend(extra_libs)
+        for c_lib in _LAST_C_IMPORTS["link_libs"]:
+            if c_lib not in flags:
+                flags.append(c_lib)
 
         t0 = time.perf_counter()
         res = subprocess.run(flags, capture_output=True, text=True)
@@ -16480,7 +18779,7 @@ def compile_native(
 # Incremental Build Cache, Benchmark Runner & WebAssembly Backend
 # =============================================================================
 
-_CADL_CACHE_VERSION = "9.0.0"
+_CADL_CACHE_VERSION = "10.0.0"
 
 
 def _get_cache_dir(entry_path: Optional[str] = None) -> str:
@@ -16515,7 +18814,269 @@ def _compute_build_hash(
     h.update(flags_sig.encode("utf-8"))
     h.update(b"\x00")
     h.update(c_code.encode("utf-8"))
+    for c_lib in _LAST_C_IMPORTS["link_libs"]:
+        h.update(b"\x00lib:")
+        h.update(c_lib.encode("utf-8"))
+    for dep_f in list(_LAST_C_IMPORTS["header_files"]) + list(_LAST_C_IMPORTS["c_sources"]):
+        h.update(b"\x00cdep:")
+        h.update(dep_f.encode("utf-8"))
+        if os.path.isfile(dep_f):
+            with open(dep_f, "rb") as df:
+                h.update(df.read())
     return h.hexdigest()
+
+
+
+def _get_obj_cache_dir(entry_path: Optional[str] = None) -> str:
+    d = os.path.join(_get_cache_dir(entry_path), "obj")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _ensure_runtime_pch(
+    cc: str,
+    obj_dir: str,
+    compile_flags: List[str],
+    debug: bool,
+) -> Optional[Tuple[str, str]]:
+    """Build or reuse a precompiled header (cadl_rt_<hash>.h.gch) for C_RUNTIME_HEADER.
+    Returns (pch_dir, header_basename) or None if PCH generation fails.
+    """
+    h = hashlib.sha256()
+    h.update(_CADL_CACHE_VERSION.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(cc.encode("utf-8"))
+    h.update(b"\x00")
+    h.update("|".join(compile_flags).encode("utf-8"))
+    h.update(b"\x00")
+    h.update(b"dbg=1" if debug else b"dbg=0")
+    h.update(b"\x00")
+    h.update(C_RUNTIME_HEADER.encode("utf-8"))
+    key = h.hexdigest()[:16]
+
+    h_name = f"cadl_rt_{key}.h"
+    h_path = os.path.join(obj_dir, h_name)
+    gch_path = h_path + ".gch"
+    if os.path.isfile(h_path) and os.path.isfile(gch_path) and os.path.getsize(gch_path) > 0:
+        return (obj_dir, h_name)
+
+    rt_src = ("#define CADL_DEBUG 1\n" if debug else "") + C_RUNTIME_HEADER + "\n"
+    tmp_h = h_path + f".tmp.{os.getpid()}"
+    with open(tmp_h, "w", encoding="utf-8") as f:
+        f.write(rt_src)
+    os.replace(tmp_h, h_path)
+
+    tmp_gch = gch_path + f".tmp.{os.getpid()}"
+    cmd = [cc] + compile_flags + ["-x", "c-header", h_path, "-o", tmp_gch]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        try:
+            os.remove(tmp_gch)
+        except OSError:
+            pass
+        return None
+    os.replace(tmp_gch, gch_path)
+    return (obj_dir, h_name)
+
+
+def compile_incremental_cached(
+    codegen: "CCodegen",
+    c_code: str,
+    stem: str,
+    out_bin: Optional[str] = None,
+    no_console: bool = False,
+    use_openmp: bool = False,
+    extra_libs: Optional[List[str]] = None,
+    debug: bool = False,
+    sanitize: bool = False,
+    use_cache: bool = True,
+    entry_path: Optional[str] = None,
+    extra_tag: str = "",
+    shared: bool = False,
+) -> Tuple[str, float, bool, str, int, int]:
+    """Compile C99 via per-module .o incremental object caching + precompiled runtime header.
+    Returns (out_path, compile_ms, full_cache_hit, short_hash, obj_reused, obj_total).
+    """
+    cc = shutil.which("gcc") or shutil.which("clang")
+    if not cc:
+        print("Error: gcc or clang is required to build native binaries.", file=sys.stderr)
+        sys.exit(1)
+
+    tag_full = (extra_tag + "|shared=1") if shared else extra_tag
+    digest = _compute_build_hash(
+        c_code, cc, no_console, use_openmp, extra_libs, debug, sanitize, extra_tag=tag_full
+    )
+    short_hash = digest[:8]
+    if shared:
+        ext = ".dll" if os.name == "nt" else ".so"
+    else:
+        ext = ".exe" if os.name == "nt" else ""
+    safe_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", stem or "cadl_app")
+
+    cache_dir = _get_cache_dir(entry_path)
+    os.makedirs(cache_dir, exist_ok=True)
+    cached_bin = os.path.join(cache_dir, f"{safe_stem}_{digest[:16]}{ext}")
+
+    if use_cache and os.path.isfile(cached_bin) and os.path.getsize(cached_bin) > 0:
+        if out_bin and os.path.abspath(out_bin) != os.path.abspath(cached_bin):
+            os.makedirs(os.path.dirname(os.path.abspath(out_bin)), exist_ok=True)
+            tmp_out = out_bin + f".tmp.{os.getpid()}"
+            shutil.copy2(cached_bin, tmp_out)
+            os.replace(tmp_out, out_bin)
+            return out_bin, 0.0, True, short_hash, 0, 0
+        return cached_bin, 0.0, True, short_hash, 0, 0
+
+    t0 = time.perf_counter()
+
+    # Build base compiler flags (shared by PCH, module .o, and C source .o)
+    if debug:
+        c_flags = ["-O0", "-g", "-std=c99", "-DCADL_DEBUG=1"]
+    else:
+        c_flags = ["-O3", "-march=native", "-std=c99"]
+    if sanitize:
+        c_flags.append("-fsanitize=address,undefined")
+    if use_openmp:
+        c_flags.append("-fopenmp")
+    if shared and os.name != "nt":
+        c_flags.append("-fPIC")
+
+    obj_dir = _get_obj_cache_dir(entry_path)
+    pch_info = _ensure_runtime_pch(cc, obj_dir, c_flags, debug) if use_cache else None
+
+    inc_flags: List[str] = []
+    if pch_info:
+        inc_flags.extend(["-I", pch_info[0]])
+    for inc_dir in _LAST_C_IMPORTS["include_dirs"]:
+        inc_flags.extend(["-I", inc_dir])
+
+    # Hash C header dependencies once for imported .c source cache keys
+    c_hdr_hasher = hashlib.sha256()
+    for hf in _LAST_C_IMPORTS["header_files"]:
+        c_hdr_hasher.update(hf.encode("utf-8"))
+        if os.path.isfile(hf):
+            with open(hf, "rb") as f_h:
+                c_hdr_hasher.update(f_h.read())
+    c_hdr_sig = c_hdr_hasher.hexdigest()[:16]
+
+    # Prepare translation unit jobs: (obj_path, c_src_content_or_None, existing_c_path_or_None)
+    flags_sig = "|".join(c_flags) + f"|cc={cc}|v={_CADL_CACHE_VERSION}"
+    jobs: List[Tuple[str, Optional[str], Optional[str]]] = []
+
+    if pch_info and getattr(codegen, "module_units", None):
+        pch_inc = f'#include "{pch_info[1]}"\n'
+        split_hdr = codegen.split_header
+        for unit_name, unit_body in codegen.module_units:
+            tu_src = pch_inc + split_hdr + "\n" + unit_body
+            uh = hashlib.sha256((flags_sig + "\x00" + tu_src).encode("utf-8")).hexdigest()[:16]
+            obj_p = os.path.join(obj_dir, f"{unit_name}_{uh}.o")
+            jobs.append((obj_p, tu_src, None))
+    else:
+        uh = hashlib.sha256((flags_sig + "\x00" + c_code).encode("utf-8")).hexdigest()[:16]
+        obj_p = os.path.join(obj_dir, f"mono_{uh}.o")
+        jobs.append((obj_p, c_code, None))
+
+    # Add imported C source files as individually cached .o units
+    for c_src_f in _LAST_C_IMPORTS["c_sources"]:
+        with open(c_src_f, "rb") as cf:
+            c_bytes = cf.read()
+        ch = hashlib.sha256((flags_sig + "\x00" + c_hdr_sig + "\x00" + c_src_f).encode("utf-8") + c_bytes).hexdigest()[:16]
+        c_stem = re.sub(r"[^A-Za-z0-9_]+", "_", os.path.splitext(os.path.basename(c_src_f))[0])
+        obj_p = os.path.join(obj_dir, f"csrc_{c_stem}_{ch}.o")
+        jobs.append((obj_p, None, c_src_f))
+
+    obj_total = len(jobs)
+    obj_reused = 0
+    to_compile: List[Tuple[str, Optional[str], Optional[str]]] = []
+    obj_paths: List[str] = []
+
+    for obj_p, tu_src, exist_c in jobs:
+        obj_paths.append(obj_p)
+        if use_cache and os.path.isfile(obj_p) and os.path.getsize(obj_p) > 0:
+            obj_reused += 1
+        else:
+            to_compile.append((obj_p, tu_src, exist_c))
+
+    # Compile only missing/changed .o units (in parallel when >1)
+    if to_compile:
+        with tempfile.TemporaryDirectory(prefix="cadl_obj_") as tmp_src_dir:
+            def _compile_one(idx_item: Tuple[int, Tuple[str, Optional[str], Optional[str]]]) -> Optional[str]:
+                idx, (obj_p, tu_src, exist_c) = idx_item
+                if exist_c is not None:
+                    src_file = exist_c
+                else:
+                    src_file = os.path.join(tmp_src_dir, f"u_{idx}.c")
+                    with open(src_file, "w", encoding="utf-8") as sf:
+                        sf.write(tu_src or "")
+                tmp_o = obj_p + f".tmp.{os.getpid()}.{idx}"
+                cmd = [cc] + c_flags + inc_flags + ["-c", src_file, "-o", tmp_o]
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                if res.returncode != 0:
+                    try:
+                        os.remove(tmp_o)
+                    except OSError:
+                        pass
+                    return res.stderr
+                os.replace(tmp_o, obj_p)
+                return None
+
+            if len(to_compile) == 1:
+                err = _compile_one((0, to_compile[0]))
+                if err is not None:
+                    print("Internal C compiler error:\n", err, file=sys.stderr)
+                    sys.exit(1)
+            else:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=min(len(to_compile), os.cpu_count() or 4)) as ex:
+                    for err in ex.map(_compile_one, enumerate(to_compile)):
+                        if err is not None:
+                            print("Internal C compiler error:\n", err, file=sys.stderr)
+                            sys.exit(1)
+
+    # Link all .o units into target binary or shared library atomically
+    target_bin = cached_bin if use_cache else (out_bin or cached_bin)
+    os.makedirs(os.path.dirname(os.path.abspath(target_bin)), exist_ok=True)
+    tmp_link = target_bin + f".tmp.{os.getpid()}"
+    link_cmd = [cc]
+    if shared:
+        link_cmd.append("-shared")
+    if sanitize:
+        link_cmd.append("-fsanitize=address,undefined")
+    if use_openmp:
+        link_cmd.append("-fopenmp")
+    link_cmd.extend(obj_paths)
+    link_cmd.extend(["-o", tmp_link])
+    if os.name == "nt":
+        link_cmd += ["-mstackrealign", "-lgdi32", "-luser32", "-lwinmm", "-lws2_32", "-lwinhttp", "-lopengl32", "-ladvapi32", "-lm"]
+        if no_console and not shared:
+            link_cmd.append("-mwindows")
+    else:
+        link_cmd += ["-lm", "-pthread", "-ldl"]
+    if extra_libs:
+        link_cmd.extend(extra_libs)
+    for c_lib in _LAST_C_IMPORTS["link_libs"]:
+        if c_lib not in link_cmd:
+            link_cmd.append(c_lib)
+
+    res_l = subprocess.run(link_cmd, capture_output=True, text=True)
+    if res_l.returncode != 0:
+        try:
+            os.remove(tmp_link)
+        except OSError:
+            pass
+        print("Internal C linker error:\n", res_l.stderr, file=sys.stderr)
+        sys.exit(1)
+    os.replace(tmp_link, target_bin)
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+    if out_bin and os.path.abspath(out_bin) != os.path.abspath(target_bin):
+        os.makedirs(os.path.dirname(os.path.abspath(out_bin)), exist_ok=True)
+        tmp_cp = out_bin + f".tmp.{os.getpid()}"
+        shutil.copy2(target_bin, tmp_cp)
+        os.replace(tmp_cp, out_bin)
+        return out_bin, elapsed_ms, False, short_hash, obj_reused, obj_total
+
+    return target_bin, elapsed_ms, False, short_hash, obj_reused, obj_total
 
 
 def compile_native_cached(
@@ -18276,7 +20837,7 @@ def _update_cadl_lock(project_root: str, lock_entries: Dict[str, Dict[str, str]]
         else:
             existing[k] = v
     lines = [
-        "# This file is automatically generated by cadlc v9.0.0. Do not edit manually.\n",
+        "# This file is automatically generated by cadlc v10.0.0. Do not edit manually.\n",
         "lock_version = 1\n\n",
     ]
     for pkg in sorted(existing.keys()):
@@ -18690,9 +21251,12 @@ def cmd_test(target: Optional[str] = None):
 
 
 def cmd_doctor():
-    print("cadlc 9.0.0 doctor")
+    print("cadlc 10.0.0 doctor")
     print(f"  OS:       {os.name} ({sys.platform})")
-    print(f"  Python:   {sys.version.split()[0]}")
+    if getattr(sys, "frozen", False):
+        print("  Runtime:  standalone native binary (zero Python dependency)")
+    else:
+        print(f"  Python:   {sys.version.split()[0]}")
     print(f"  CPU:      {os.cpu_count() or 1} logical thread(s)")
     cc = shutil.which("gcc") or shutil.which("clang")
     if cc:
@@ -19451,7 +22015,7 @@ class CadlLspServer:
                             "documentFormattingProvider": True,
                             "completionProvider": {"triggerCharacters": [".", ":"]},
                         },
-                        "serverInfo": {"name": "cadlc-lsp", "version": "9.0.0"},
+                        "serverInfo": {"name": "cadlc-lsp", "version": "10.0.0"},
                     },
                 })
             elif method == "initialized":
@@ -19535,7 +22099,7 @@ def cmd_lsp():
 
 
 def print_usage():
-    print("cadlc 9.0.0 - CADL compiler")
+    print("cadlc 10.0.0 - CADL compiler")
     print("Usage:")
     print("  cadlc init    [project] [--force]                  Create cadl.toml project")
     print("  cadlc new     <project> [--force]                  Create 2D arcade game project")
@@ -19543,14 +22107,14 @@ def print_usage():
     print("  cadlc remove  <pkg>                                Remove package from project")
     print("  cadlc install                                      Install/sync all cadl.toml dependencies")
     print("  cadlc run     [file.cadl] [--debug] [--no-cache] [--target wasm] [-- args...]")
-    print("  cadlc build   [file.cadl] [-o out] [--target wasm] [--debug] [--sanitize] [--no-cache] [--no-console] [-l<lib>...]")
+    print("  cadlc build   [file.cadl] [-o out] [--shared] [--target wasm] [--debug] [--sanitize] [--no-cache] [--no-console] [-l<lib>...]")
     print("  cadlc bench   [file_or_dir] [--filter <name>] [--samples <n>] [--time <ms>] [--json <out>]")
     print("  cadlc clean                                        Remove incremental target/cache/ artifacts")
     print("  cadlc check   [file.cadl]                          Fast static type-check")
     print("  cadlc test    [dir_or_file]                        Run native test_*.cadl suite")
     print("  cadlc fmt     [file_or_dir...] [--check]           Auto-format .cadl files")
     print("  cadlc doc     [file_or_dir] [-o out.md|out.html]   Generate API docs from /// comments")
-    print("  cadlc watch   [file_or_dir] [--debug] [--test]     Auto-rebuild & run on file save")
+    print("  cadlc watch   [file_or_dir] [--hot [--host h.cadl]] [--debug] [--test]  Auto-rebuild or live hot-reload")
     print("  cadlc doctor                                       Check compiler & toolchain health")
     print("  cadlc lsp                                          Start LSP language server (stdio)")
     print("  cadlc emit    <file.cadl> [--debug]                Print generated C99 code")
@@ -19659,11 +22223,105 @@ def cmd_doc(args: List[str]):
         print(output)
 
 
+def _cadlc_self_cmd() -> List[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, os.path.abspath(__file__)]
+
+
 def cmd_watch(args: List[str]):
+    hot_mode = "--hot" in args
     run_tests = "--test" in args
     debug_flag = "--debug" in args
-    targets = [a for a in args if not a.startswith("-")]
+    host_file: Optional[str] = None
+    hot_out: Optional[str] = None
+    targets: List[str] = []
+    ai = 0
+    while ai < len(args):
+        if args[ai] in ("--hot", "--test", "--debug"):
+            ai += 1
+        elif args[ai] == "--host" and ai + 1 < len(args):
+            host_file = args[ai + 1]
+            ai += 2
+        elif args[ai] in ("--out", "-o") and ai + 1 < len(args):
+            hot_out = args[ai + 1]
+            ai += 2
+        elif not args[ai].startswith("-"):
+            targets.append(args[ai])
+            ai += 1
+        else:
+            ai += 1
     target = targets[0] if targets else "."
+
+    if hot_mode:
+        if not os.path.isfile(target):
+            print(f"Error: 'cadlc watch --hot' requires a .cadl module file, got '{target}'", file=sys.stderr)
+            sys.exit(1)
+        abs_target = os.path.abspath(target)
+        base_dir = os.path.dirname(abs_target) or "."
+        stem = os.path.splitext(os.path.basename(abs_target))[0]
+        if hot_out:
+            lib_out = os.path.abspath(hot_out)
+        else:
+            lib_name = f"{stem}.dll" if os.name == "nt" else f"lib{stem}.so"
+            lib_out = os.path.join(base_dir, lib_name)
+
+        def collect_hot_files() -> Dict[str, float]:
+            snap: Dict[str, float] = {}
+            if os.path.isfile(abs_target):
+                snap[abs_target] = os.path.getmtime(abs_target)
+            for fn in os.listdir(base_dir):
+                if fn.endswith((".cadl", ".h", ".c")):
+                    p = os.path.join(base_dir, fn)
+                    if os.path.isfile(p) and (host_file is None or os.path.abspath(p) != os.path.abspath(host_file)):
+                        snap[p] = os.path.getmtime(p)
+            return snap
+
+        rev = [0]
+        def rebuild_hot() -> bool:
+            ts = time.strftime("%H:%M:%S")
+            t0_h = time.perf_counter()
+            sub = _cadlc_self_cmd() + ["build", abs_target, "--shared", "-o", lib_out]
+            if debug_flag:
+                sub.append("--debug")
+            res = subprocess.run(sub, capture_output=True, text=True)
+            dt_ms = (time.perf_counter() - t0_h) * 1000.0
+            if res.returncode != 0:
+                print(f"\n[cadlc hot {ts}] Build error:\n{res.stderr}", file=sys.stderr)
+                return False
+            rev[0] += 1
+            print(f"[cadlc hot {ts}] Hot-built {os.path.basename(lib_out)} (v{rev[0]}) in {dt_ms:.1f} ms", flush=True)
+            return True
+
+        print(f"[cadlc hot] Watching {target} -> {os.path.basename(lib_out)} (Ctrl+C to stop)...", flush=True)
+        prev = collect_hot_files()
+        if not rebuild_hot():
+            sys.exit(1)
+
+        host_proc = None
+        if host_file:
+            print(f"[cadlc hot] Launching live host: {host_file}...", flush=True)
+            host_cmd = _cadlc_self_cmd() + ["run", os.path.abspath(host_file)]
+            if debug_flag:
+                host_cmd.append("--debug")
+            host_proc = subprocess.Popen(host_cmd, cwd=base_dir)
+
+        try:
+            while True:
+                time.sleep(0.25)
+                if host_proc is not None and host_proc.poll() is not None:
+                    print(f"[cadlc hot] Host exited (code {host_proc.returncode}).")
+                    break
+                cur = collect_hot_files()
+                if cur != prev:
+                    prev = cur
+                    rebuild_hot()
+        except KeyboardInterrupt:
+            print("\n[cadlc hot] Stopped.")
+        finally:
+            if host_proc is not None and host_proc.poll() is None:
+                host_proc.terminate()
+        return
 
     def collect_files() -> Dict[str, float]:
         snap: Dict[str, float] = {}
@@ -19689,7 +22347,7 @@ def cmd_watch(args: List[str]):
         ts = time.strftime("%H:%M:%S")
         mode = "test" if run_tests else ("run --debug" if debug_flag else "run")
         print(f"\n[cadlc watch {ts}] Running `cadlc {mode} {target}`...")
-        sub = [sys.executable, os.path.abspath(__file__)]
+        sub = _cadlc_self_cmd()
         if run_tests:
             sub += ["test", target]
         else:
@@ -19812,6 +22470,7 @@ def main():
     debug_mode = bool(build_cfg.get("debug", False))
     sanitize_mode = False
     use_cache = True
+    shared_mode = False
     target_arch = "native"
     extra_libs: List[str] = list(build_cfg.get("libs", []))
     i = 0
@@ -19831,6 +22490,9 @@ def main():
         elif extra[i] == "--no-console":
             no_console = True
             i += 1
+        elif extra[i] == "--shared":
+            shared_mode = True
+            i += 1
         elif extra[i] == "--debug":
             debug_mode = True
             i += 1
@@ -19849,8 +22511,8 @@ def main():
     t0 = time.perf_counter()
     try:
         enums, structs, externs, funcs, traits, impls, source_map = load_program(entry)
-        TypeChecker(enums, structs, externs, funcs, traits, impls).check_program()
-        codegen = CCodegen(enums, structs, externs, funcs, traits, impls, debug=debug_mode)
+        TypeChecker(enums, structs, externs, funcs, traits, impls).check_program(require_main=not shared_mode)
+        codegen = CCodegen(enums, structs, externs, funcs, traits, impls, debug=debug_mode, shared=shared_mode)
         c_code = codegen.generate()
         uses_openmp = codegen.uses_openmp
     except CadlError as err:
@@ -19888,6 +22550,11 @@ def main():
     if cmd == "build":
         if out_flag:
             out_path = os.path.abspath(out_flag)
+        elif shared_mode:
+            default_out = f"{stem}.dll" if os.name == "nt" else f"lib{stem}.so"
+            out_path = os.path.abspath(os.path.join("target", default_out) if manifest_cfg else default_out)
+            if manifest_cfg:
+                os.makedirs("target", exist_ok=True)
         elif manifest_cfg:
             os.makedirs("target", exist_ok=True)
             default_out = f"{stem}.exe" if os.name == "nt" else stem
@@ -19895,25 +22562,27 @@ def main():
         else:
             default_out = f"{stem}.exe" if os.name == "nt" else stem
             out_path = os.path.abspath(out_flag or default_out)
-        _, cc_ms, cache_hit, shash = compile_native_cached(
-            c_code, stem, out_bin=out_path, no_console=no_console, use_openmp=uses_openmp,
+        _, cc_ms, cache_hit, shash, obj_reused, obj_total = compile_incremental_cached(
+            codegen, c_code, stem, out_bin=out_path, no_console=no_console, use_openmp=uses_openmp,
             extra_libs=extra_libs, debug=debug_mode, sanitize=sanitize_mode,
-            use_cache=use_cache, entry_path=entry,
+            use_cache=use_cache, entry_path=entry, shared=shared_mode,
         )
         size_kb = os.path.getsize(out_path) / 1024.0
-        mode_tag = " [debug]" if debug_mode else ""
-        build_note = f"cache hit ({shash}) 0.0 ms" if cache_hit else (f"native build in {cc_ms:.1f} ms (cached {shash})" if use_cache else f"native build in {cc_ms:.1f} ms")
+        mode_tag = (" [shared]" if shared_mode else "") + (" [debug]" if debug_mode else "")
+        obj_note = f", obj {obj_reused}/{obj_total} reused" if (use_cache and obj_total > 0 and not cache_hit) else ""
+        build_note = f"cache hit ({shash}) 0.0 ms" if cache_hit else (f"native build in {cc_ms:.1f} ms (cached {shash}{obj_note})" if use_cache else f"native build in {cc_ms:.1f} ms")
         print(f"[cadlc] Built {out_path} ({size_kb:.1f} KB){mode_tag}")
         print(f"             checked {len(source_map)} file(s) in {frontend_ms:.2f} ms | {build_note}")
         return
 
     mode_tag = " [debug]" if debug_mode else ""
     if use_cache:
-        bin_path, cc_ms, cache_hit, shash = compile_native_cached(
-            c_code, stem, out_bin=None, use_openmp=uses_openmp, extra_libs=extra_libs,
+        bin_path, cc_ms, cache_hit, shash, obj_reused, obj_total = compile_incremental_cached(
+            codegen, c_code, stem, out_bin=None, use_openmp=uses_openmp, extra_libs=extra_libs,
             debug=debug_mode, sanitize=sanitize_mode, use_cache=True, entry_path=entry,
         )
-        build_note = f"cache hit ({shash}) 0.0 ms" if cache_hit else f"native build in {cc_ms:.1f} ms (cached {shash})"
+        obj_note = f", obj {obj_reused}/{obj_total} reused" if (obj_total > 0 and not cache_hit) else ""
+        build_note = f"cache hit ({shash}) 0.0 ms" if cache_hit else f"native build in {cc_ms:.1f} ms (cached {shash}{obj_note})"
         print(f"[cadlc]{mode_tag} checked {len(source_map)} file(s) in {frontend_ms:.2f} ms | {build_note}", flush=True)
         print("-" * 62, flush=True)
         try:

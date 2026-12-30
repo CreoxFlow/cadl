@@ -24,22 +24,34 @@ class CadlLspClient {
         const pyBin = configuredPython || (process.platform === "win32" ? "python" : "python3");
 
         if (configuredCompiler && fs.existsSync(configuredCompiler)) {
-            return { cmd: pyBin, args: [configuredCompiler, "lsp"] };
+            if (configuredCompiler.toLowerCase().endsWith(".py")) {
+                return { cmd: pyBin, args: [configuredCompiler, "lsp"] };
+            }
+            return { cmd: configuredCompiler, args: ["lsp"] };
         }
 
         const home = os.homedir();
-        const candidates = [
+        const nativeCandidates = process.platform === "win32"
+            ? [path.join(home, "cadl", "bin", "cadlc.exe")]
+            : [path.join(home, ".local", "bin", "cadlc"), path.join(home, "cadl", "bin", "cadlc")];
+        for (const cand of nativeCandidates) {
+            if (fs.existsSync(cand)) {
+                return { cmd: cand, args: ["lsp"] };
+            }
+        }
+
+        const pyCandidates = [
             path.join(home, "cadl", "bin", "cadlc.py"),
             path.join(home, ".cadl", "bin", "cadlc.py"),
         ];
-        for (const cand of candidates) {
+        for (const cand of pyCandidates) {
             if (fs.existsSync(cand)) {
                 return { cmd: pyBin, args: [cand, "lsp"] };
             }
         }
 
         // Fallback to cadlc on PATH
-        return { cmd: process.platform === "win32" ? "cadlc.cmd" : "cadlc", args: ["lsp"] };
+        return { cmd: process.platform === "win32" ? "cadlc" : "cadlc", args: ["lsp"] };
     }
 
     async start() {

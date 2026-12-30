@@ -1,0 +1,121 @@
+// CADL 10.4.0 Live 3D Interactive Demo:
+//   - Animated skinned skeletal GLB (skinned_arm.glb)
+//   - Click 3D objects or terrain to raycast-pick them
+//   - Immediate-mode UI panel with slider, checkboxes & reset button
+fn main() {
+    gl_open("CADL 10.4.0 — Skinned glTF + 3D Raycast Picking + Immediate-Mode UI", 1280, 720);
+    let pbr = gl_pbr_init();
+    gl_fog(true, 0x101828, 20.0, 65.0);
+
+    let arm = gl_gltf_load("skinned_arm.glb");
+    let anim_t: f32 = 0.0;
+    let anim_speed: f32 = 1.0;
+    let auto_spin = true;
+    let show_wire = true;
+    let spin_deg: f32 = 0.0;
+    let selected = 0; // 0=none, 1=sphere, 2=crate, 3=arm
+    let pin_x: f32 = 0.0;
+    let pin_y: f32 = -10.0;
+    let pin_z: f32 = 0.0;
+    let prev_click = false;
+
+    let t_scale: f32 = 0.06;
+    let t_amp: f32 = 1.2;
+    let last = clock_ms();
+
+    while gl_running() {
+        let now = clock_ms();
+        let dt = to_f32((now - last) * 0.001);
+        last = now;
+        if dt > 0.05 { dt = 0.05; }
+
+        anim_t += dt * anim_speed;
+        if auto_spin { spin_deg += dt * 35.0; }
+
+        gl_begin(0.06, 0.09, 0.16);
+        gl_camera(60.0, 0.0, 3.8, 8.5, 0.0, 1.4, 0.0);
+        gl_sky_gradient(0x132038, 0x263F66, 0x0E1522);
+
+        gl_pbr_use(pbr, 0.0, 3.8, 8.5, 0.45, 0.85, 0.35);
+        gl_pbr_material(pbr, 0.12, 0.65, 1.0, 0.60);
+        gl_terrain_draw(0.0, 0.0, 50.0, 48, t_scale, t_amp, 0x1E352B, 0x4E6458);
+
+        // 1. Animated skinned skeletal GLB in center
+        let arm_y = gl_terrain_height(0.0, 0.0, t_scale, t_amp);
+        let arm_col = 0xF59E0B;
+        if selected == 3 { arm_col = 0x38BDF8; }
+        gl_gltf_draw_anim(arm, anim_t, 0.0, arm_y, 0.0, 1.25, 0.0, spin_deg, 0.0, arm_col, 0);
+
+        // 2. Pickable sphere on left
+        let sph_y = gl_terrain_height(-3.0, 0.0, t_scale, t_amp) + 0.85;
+        let sph_col = 0xEF4444;
+        if selected == 1 { sph_col = 0x22C55E; }
+        gl_sphere(-3.0, sph_y, 0.0, 0.85, sph_col);
+
+        // 3. Pickable crate (AABB) on right
+        let box_y = gl_terrain_height(3.0, 0.0, t_scale, t_amp) + 0.85;
+        let box_col = 0x8B5CF6;
+        if selected == 2 { box_col = 0x22C55E; }
+        gl_cube(3.0, box_y, 0.0, 1.6, 1.6, 1.6, 0.0, 0.0, 0.0, box_col);
+
+        // Terrain click marker
+        if pin_y > -5.0 {
+            gl_shader_use(0);
+            gl_sphere(pin_x, pin_y + 0.18, pin_z, 0.18, 0x38BDF8);
+        }
+
+        // Wireframe highlight on selected target
+        if show_wire {
+            gl_shader_use(0);
+            if selected == 1 { gl_wire_sphere(-3.0, sph_y, 0.0, 0.95, 0xFFFFFF); }
+            if selected == 2 { gl_wire_box(3.0, box_y, 0.0, 1.75, 1.75, 1.75, 0xFFFFFF); }
+            if selected == 3 { gl_wire_box(0.0, arm_y + 1.25, 0.0, 1.4, 2.6, 1.4, 0xFFFFFF); }
+        }
+
+        // Immediate-Mode UI Overlay
+        ui_begin();
+        ui_panel("CADL 10.4.0 Inspector", 20.0, 20.0, 270.0, 245.0);
+        anim_speed = ui_slider("Anim Speed", 36.0, 62.0, 236.0, anim_speed, 0.0, 3.0);
+        auto_spin = ui_checkbox("Auto-Spin Arm", 36.0, 114.0, auto_spin);
+        show_wire = ui_checkbox("Wireframe Pick", 36.0, 146.0, show_wire);
+        if ui_button("Reset All", 36.0, 182.0, 236.0, 32.0) {
+            anim_speed = 1.0;
+            selected = 0;
+            pin_y = -10.0;
+        }
+        let sel_txt = "Click any 3D object!";
+        if selected == 1 { sel_txt = "Picked: Red Sphere"; }
+        if selected == 2 { sel_txt = "Picked: Purple Crate"; }
+        if selected == 3 { sel_txt = "Picked: Skinned Arm"; }
+        ui_label(sel_txt, 36.0, 228.0, 0x38BDF8);
+        let ui_busy = ui_wants_mouse();
+        ui_end();
+
+        // 3D Raycast Picking on Left-Click outside UI panel
+        let down = mouse_left();
+        if down && !prev_click && !ui_busy {
+            ray_from_screen(mouse_x(), mouse_y());
+            let best_t: f32 = 9999.0;
+            let hit_id = 0;
+            let t1 = ray_hit_sphere(-3.0, sph_y, 0.0, 0.85);
+            if t1 > 0.0 && t1 < best_t { best_t = t1; hit_id = 1; }
+            let t2 = ray_hit_aabb(2.2, box_y - 0.8, -0.8, 3.8, box_y + 0.8, 0.8);
+            if t2 > 0.0 && t2 < best_t { best_t = t2; hit_id = 2; }
+            let t3 = ray_hit_aabb(-0.7, arm_y, -0.7, 0.7, arm_y + 2.6, 0.7);
+            if t3 > 0.0 && t3 < best_t { best_t = t3; hit_id = 3; }
+            if hit_id > 0 {
+                selected = hit_id;
+            } else {
+                let tt = ray_hit_terrain(t_scale, t_amp, 60.0);
+                if tt > 0.0 {
+                    pin_x = ray_hit_x();
+                    pin_y = ray_hit_y();
+                    pin_z = ray_hit_z();
+                }
+            }
+        }
+        prev_click = down;
+
+        gl_end();
+    }
+}

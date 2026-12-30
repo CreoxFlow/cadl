@@ -1,0 +1,7 @@
+pub fn step_pos(y: f32, vy: f32, dt: f32) -> f32 {
+    return y + vy * dt;
+}
+
+pub fn step_vel(vy: f32, g: f32, dt: f32) -> f32 {
+    return vy - g * dt;
+}

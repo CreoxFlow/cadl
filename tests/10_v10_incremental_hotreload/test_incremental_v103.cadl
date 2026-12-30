@@ -1,0 +1,13 @@
+import mod_math;
+import mod_physics;
+
+fn main() {
+    let f10 = mod_math.fib_iter(10);
+    assert(f10 == 55, "fib_iter(10) == 55");
+    let d = mod_math.dot3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+    assert(d > 31.9 && d < 32.1, "dot3 == 32");
+    let vy = mod_physics.step_vel(10.0, 9.8, 0.5);
+    let y = mod_physics.step_pos(0.0, vy, 0.5);
+    assert(y > 2.5 && y < 2.6, "step_pos");
+    println("  [PASS] multi-module incremental .o build (rev 1)");
+}

@@ -1,34 +1,39 @@
 # Changelog
 
-All notable releases of **CADL** are documented in this file.
+All notable changes to **CADL** are documented in this file.
 
-## [9.0.0] - 2026-12-31 — Public Launch Release
-- Assembled complete GitHub repository layout (`bin/`, `examples/`, `tests/`, `docs/`, `editors/vscode/`, `assets/`).
-- Added GitHub Actions CI matrix (`.github/workflows/ci.yml`) testing Windows MinGW-w64 and Ubuntu GCC + ASan/UBSan/LSan.
-- Packaged `cadl-language-9.0.0.vsix` VS Code extension and updated `install.ps1` / `install.sh` for one-command installation.
-- Added full documentation suite (`LANGUAGE_TOUR.md`, `ENGINE_3D.md`, `CLI_AND_TOOLING.md`) and runnable examples.
+## [10.0.0] - 2026-12-31
 
-## [8.9.0 - 8.9.2] - 2026-12-30 — Editor Tooling, LSP Polish & Unified Suite
-- Packaged zero-dependency VS Code extension (`.vsix`) with full TextMate grammar, 18 snippets, and JSON-RPC 2.0 LSP client.
-- Upgraded `cadlc lsp` with `///` doc-comment hover, rich builtin docs, cross-file `mod.item` & `from mod import` go-to-definition, `mod.`/`chan.`/`Task.` completion, document symbols, and Windows binary stdio mode.
-- Consolidated all regression tests into `tests/` with cross-platform `tests/run_all.py`.
-- Added Windows headless safety guards for procedural PBR texture generators (`v8.9.1`–`v8.9.2`).
+### Added
+- **Compile-Time Ownership & Move Safety (Phase 1)**:
+  - Zero-friction static `OwnershipChecker` catching use-after-move (`vec`, `map`, `struct`, struct field moves), use-after-free, double-free, `defer` double-free, double-join on `task<T>`, send-after-close on `chan<T>`, and conditional/loop move hazards at compile time with zero lifetime annotations.
+  - Automatic RAII ownership transfer across function returns and scopes.
+  - 12 negative compile-error tests + full positive ownership suite (`tests/08_v10_ownership/`).
+- **Automatic C99 Header Interop (Phase 2)**:
+  - Native `import c "header.h" [as alias] [with "extra.c"] [link "lib"];` and `import c <math.h>;` syntax.
+  - Recursive `#include` discovery, typedef/struct/enum/function prototype extraction, companion `.c` auto-linking, and C-dependency build-cache hashing.
+  - Full test suite + negative tests (`tests/09_v10_c_interop/`) and example (`examples/06_c_interop/`).
+- **Per-Module Incremental `.o` Caching & Live Hot-Reload (Phase 3)**:
+  - Per-module `.o` object compilation + cached GCC Precompiled Header (`cadl_rt_<hash>.h.gch`) enabling ~55 ms incremental rebuilds.
+  - `cadlc build --shared` for native `.dll`/`.so`/`.dylib` output.
+  - Cross-platform Win32/POSIX `hot_*` & `hot_state_*` runtime APIs plus `cadlc watch --hot [--host host.cadl]`.
+  - Automated incremental & hot-reload test suite (`tests/10_v10_incremental_hotreload/`) and live 3D hot-reload example (`examples/07_hot_reload_3d/`).
+- **Skinned Skeletal glTF/GLB, 3D Raycast Picking & Immediate-Mode UI (Phase 4)**:
+  - Full CPU linear-blend skinning for `.gltf`/`.glb` models (`JOINTS_0`, `WEIGHTS_0`, `skins`, `MAT4` `inverseBindMatrices`, hierarchical joint transforms).
+  - 3D raycast picking API: `ray_from_screen`, `ray_set`, `ray_hit_sphere`, `ray_hit_aabb`, `ray_hit_terrain`.
+  - Immediate-mode UI widgets: `ui_begin`, `ui_end`, `ui_panel`, `ui_label`, `ui_button`, `ui_slider`, `ui_checkbox`, `ui_wants_mouse`.
+  - Automated engine test suite (`tests/11_v10_skinned_raycast_ui/`) and live 3D interactive demo (`examples/08_skinned_gltf_raycast_ui/`).
+- **Standalone Native `cadlc` Binary, Benchmarks & Polished Installers (Phase 5)**:
+  - Frozen standalone binary support in `cadlc.py` (`_cadlc_self_cmd()` + `cadlc doctor` native runtime reporting).
+  - Cross-platform `scripts/build_standalone.py` (PyInstaller/Nuitka single-file builder with pure-Python `cadl_icon.png` -> `cadl.ico` embedding, SHA-256 checksums, and post-build smoke test).
+  - Automated GitHub Actions release matrix (`.github/workflows/release.yml`) publishing Windows, Linux, and macOS binaries + `SHA256SUMS.txt`.
+  - CADL vs C/GCC (`-O3 -march=native`) benchmark suite (`benchmarks/`) with 100% checksum parity across Windows GCC 16.2 and Linux GCC 12.2.
+  - Updated `install.ps1` (standalone `cadlc-windows-x64.exe` first + `cadlc.py` fallback, pure-PowerShell `cadl.ico` conversion, `CADL.File` ProgID with CADL logo + VS Code open command, zero-flicker `SHChangeNotify` refresh, `.vsix` auto-install) and `install.sh`.
+- **VS Code Extension v10.0.0 (`editors/vscode/cadl-language-10.0.0.vsix`)**:
+  - Updated LSP launcher to auto-detect standalone native `cadlc.exe`/`cadlc` before falling back to `cadlc.py`.
+  - Updated TextMate grammar with v10 keywords (`with`, `link`, `move`).
 
-## [8.8.0] - 2026-12-30 — glTF/GLB Model Loader & Anchored HUD
-- Added zero-dependency glTF 2.0 (`.gltf`/`.glb`) 3D model loader with multi-node TRS transforms and looping keyframe animation.
-- Added 9-point resolution-independent HUD widgets: health/progress bars, crosshair, radar minimap with world-space blips, and anchored scaled text.
+## [9.0.0] - 2026-12-30
 
-## [8.7.0 - 8.7.1] - 2026-12-30 — 3D Capsule Controller, PBR Maps & Post-Processing
-- Added 3D capsule character controller with gravity, AABB wall sliding, 0.45m step-up, and terrain collision.
-- Upgraded PBR fragment shader with screen-space cotangent TBN normal mapping and roughness maps + procedural generators.
-- Added offscreen FBO bloom + vignette post-processing pass and live 3D demo.
-
-## [8.6.0] - 2026-12-30 — Namespaced Modules & Visibility
-- Added `pub` visibility enforcement, namespaced imports (`import mod`, `import mod as alias`), selective imports (`from mod import a, b as c`), and diamond import deduplication.
-
-## [8.5.0] - 2026-12-30 — Language Ergonomics
-- Added `f"..."` format specifiers (`:.2f`, `:04d`, `:x`, `:X`), `0..=N` inclusive ranges, `for i, v in ...` indexed loops, `[T; N]` fixed-size stack arrays, and labeled `'label:` `break`/`continue` with `defer` cleanup.
-
-## [8.3.0 - 8.4.0] - 2026-12-30 — Typed Concurrency & Stdlib/3D Polish
-- Added typed bounded channels `chan<T>` and `spawn` returning typed `Task<T>` handles.
-- Polished standard library utilities, `cadlc doctor`, and 3D engine math/rendering primitives.
+### Added
+- Full language & 3D engine baseline: typed `chan<T>` / `task<T>` concurrency, f-strings with format specifiers, labeled loops, multi-file modules with `pub` visibility, 3D PBR renderer with capsule physics, static/node-animated glTF/GLB loader, 2D HUD, built-in LSP server (`cadlc lsp`), VS Code extension v9.0.0, and unified CI regression runner.

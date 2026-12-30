@@ -1,0 +1,127 @@
+// CADL v10.1.0 Phase 1 Test Suite: Zero-Friction Compile-Time Ownership & Memory Safety
+
+struct Point2D {
+    x: f32,
+    y: f32,
+}
+
+struct Inventory {
+    items: vec<i32>,
+    gold: i32,
+}
+
+struct Unit {
+    hp: i32,
+}
+
+fn sum_vec(v: vec<i32>) -> i32 {
+    let mut s: i32 = 0;
+    for x in v {
+        s += x;
+    }
+    return s;
+}
+
+fn inv_total(inv: Inventory) -> i32 {
+    return sum_vec(inv.items) + inv.gold;
+}
+
+fn maybe_return_vec(early: bool) -> vec<i32> {
+    let mut v = vec<i32>();
+    v.push(10);
+    v.push(20);
+    if early {
+        return v;
+    }
+    // Safe: `if early` always returns, so `v` is still ALIVE here!
+    v.push(30);
+    return v;
+}
+
+fn main() -> i32 {
+    println("=== CADL 10.1.0 Zero-Friction Ownership & Safety Test Suite ===");
+
+    // 1. Copy value structs never move
+    let p1 = Point2D { x: 3.0, y: 4.0 };
+    let p2 = p1;
+    assert(p1.x == 3.0 && p2.y == 4.0, "Copy struct remains usable after assignment");
+    println("  [PASS] Copy value structs (no spurious moves)");
+
+    // 2. Non-owning borrows on function calls (zero lifetime annotations)
+    let mut nums = vec<i32>();
+    nums.push(5);
+    nums.push(15);
+    nums.push(25);
+    let s1 = sum_vec(nums);
+    let s2 = sum_vec(nums); // caller still owns `nums`!
+    assert(s1 == 45 && s2 == 45 && nums.len == 3, "function calls borrow without moving");
+    println("  [PASS] zero-annotation borrows on function calls");
+
+    // 3. Ownership move + reassignment restores liveness
+    let moved_nums = nums;
+    assert(moved_nums.len == 3 && moved_nums[1] == 15, "moved vec retains elements");
+    nums = vec<i32>();
+    nums.push(99);
+    assert(nums.len == 1 && nums[0] == 99, "reassigned vec is ALIVE again");
+    println("  [PASS] vec ownership move & reassignment restoration");
+
+    // 4. Heap struct ownership move (struct containing vec<i32>)
+    let mut loot = vec<i32>();
+    loot.push(100);
+    loot.push(200);
+    let inv1 = Inventory { items: loot, gold: 50 };
+    let t_a = inv_total(inv1);
+    let inv2 = inv1;
+    let t_b = inv_total(inv2);
+    assert(t_a == 350 && t_b == 350, "heap struct borrow & move");
+    inv2.items.free();
+    println("  [PASS] heap struct ownership move & borrow");
+
+    // 5. Explicit .free() + reassignment is safe (no leak, no double-free)
+    let mut tmp = vec<i32>();
+    tmp.push(7);
+    tmp.free();
+    tmp = vec<i32>();
+    tmp.push(42);
+    assert(tmp[0] == 42, "reassigned after .free() is safe");
+    println("  [PASS] explicit .free() followed by reassignment");
+
+    // 6. Early-return branch keeps variable alive on fallthrough path
+    let r_early = maybe_return_vec(true);
+    let r_full = maybe_return_vec(false);
+    assert(r_early.len == 2 && r_full.len == 3, "flow-sensitive early-return move");
+    println("  [PASS] flow-sensitive early-return analysis");
+
+    // 7. Task<T> single join + .is_done(), and chan<T> close + drain
+    let ch = chan<i32>(4);
+    ch.send(11);
+    ch.send(22);
+    ch.close();
+    let mut ch_sum: i32 = 0;
+    for v in ch {
+        ch_sum += v;
+    }
+    assert(ch_sum == 33, "chan<T> drain after close");
+
+    let task = spawn {
+        return 7 * 6;
+    };
+    let ans = task.join();
+    assert(ans == 42 && task.is_done(), "Task<T> join + is_done()");
+    println("  [PASS] Task<T> join/is_done & chan<T> close/drain");
+
+    // 8. Generational pool<T> inside arena + Copy handle<T>
+    arena mem(65536) {
+        let mut units = pool<Unit>(8);
+        let h1 = units.spawn();
+        let h2 = h1; // handle<T> is Copy!
+        assert(units.alive(h1) && units.alive(h2), "generational handle<T> is Copy");
+        units.despawn(h1);
+        assert(!units.alive(h2), "stale handle safely detected");
+    }
+    println("  [PASS] generational pool<T> & Copy handle<T>");
+
+    println("--------------------------------------------------------------");
+    println("ALL CADL 10.1.0 OWNERSHIP & MEMORY SAFETY TESTS PASSED!");
+    return 0;
+}

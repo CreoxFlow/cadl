@@ -1,8 +1,8 @@
 {
   "name": "cadl-language",
   "displayName": "CADL Language Support",
-  "description": "Syntax highlighting, snippets, and full LSP support (hover docs, diagnostics, go-to-definition, completion, formatting) for CADL.",
-  "version": "9.0.0",
+  "description": "Syntax highlighting, snippets, and full LSP support (diagnostics, ownership hints, hover docs, go-to-definition, completion, formatting) for CADL v10.",
+  "version": "10.0.0",
   "publisher": "cadl-lang",
   "license": "MIT",
   "icon": "icon.png",
@@ -66,7 +66,7 @@
         "cadl.compilerPath": {
           "type": "string",
           "default": "",
-          "description": "Optional path to cadlc.py (auto-detects cadlc on PATH or ~/cadl/bin/cadlc.py when blank)."
+          "description": "Optional path to standalone cadlc executable or cadlc.py (auto-detects ~/cadl/bin/cadlc.exe, cadlc on PATH, or ~/cadl/bin/cadlc.py when blank)."
         },
         "cadl.pythonPath": {
           "type": "string",

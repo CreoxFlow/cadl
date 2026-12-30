@@ -1,0 +1,116 @@
+fn main() {
+    println("--------------------------------------------------------------");
+    println("=== CADL 10.4.0 Skinned glTF, 3D Raycast & UI Test Suite ===");
+
+    // 1. Skinned Skeletal GLB (JOINTS_0 / WEIGHTS_0 + inverseBindMatrices)
+    let m = gl_gltf_load("skinned_arm.glb");
+    assert(m > 0, "gl_gltf_load skinned_arm.glb");
+    assert(gl_gltf_is_skinned(m), "model is skinned");
+    assert(gl_gltf_joints(m) == 2, "2 skeletal joints");
+    assert(gl_gltf_tris(m) > 0, "skinned mesh has triangles");
+
+    // Rest pose at t=0.0: tip vertex 0 is at (0.0, 2.0, 0.0)
+    let rx0 = gl_gltf_skinned_pos_x(m, 0.0, 0);
+    let ry0 = gl_gltf_skinned_pos_y(m, 0.0, 0);
+    assert(rx0 > -0.01 && rx0 < 0.01, "rest pose x == 0");
+    assert(ry0 > 1.99 && ry0 < 2.01, "rest pose y == 2.0");
+
+    // At t=0.5: Joint 1 rotates +60 deg around Z at pivot (0, 1, 0):
+    //   tip = (0, 1, 0) + Rz(60)*(0, 1, 0) = (-sin(60), 1 + cos(60), 0) = (-0.866, 1.500, 0)
+    let rx1 = gl_gltf_skinned_pos_x(m, 0.5, 0);
+    let ry1 = gl_gltf_skinned_pos_y(m, 0.5, 0);
+    assert(rx1 > -0.88 && rx1 < -0.85, "bent +60 deg x == -0.866");
+    assert(ry1 > 1.49 && ry1 < 1.51, "bent +60 deg y == 1.500");
+
+    // At t=1.5: Joint 1 rotates -60 deg around Z -> (+0.866, 1.500, 0)
+    let rx2 = gl_gltf_skinned_pos_x(m, 1.5, 0);
+    assert(rx2 > 0.85 && rx2 < 0.88, "bent -60 deg x == +0.866");
+    println("  [PASS] skinned skeletal GLB (JOINTS_0/WEIGHTS_0 + hierarchical IBM)");
+
+    // 2. 3D Raycast Picking (Sphere, AABB, Terrain, Screen-to-World)
+    ray_set(0.0, 0.0, 0.0, 0.0, 0.0, -1.0);
+    let ts = ray_hit_sphere(0.0, 0.0, -5.0, 1.0);
+    assert(ts > 3.99 && ts < 4.01, "ray_hit_sphere t == 4.0");
+    assert(ray_hit_z() > -4.01 && ray_hit_z() < -3.99, "ray_hit_sphere z == -4.0");
+    assert(ray_hit_sphere(5.0, 0.0, -5.0, 1.0) < 0.0, "ray_hit_sphere miss");
+
+    let tb = ray_hit_aabb(-1.0, -1.0, -5.0, 1.0, 1.0, -3.0);
+    assert(tb > 2.99 && tb < 3.01, "ray_hit_aabb t == 3.0");
+    assert(ray_hit_aabb(4.0, 4.0, -5.0, 5.0, 5.0, -3.0) < 0.0, "ray_hit_aabb miss");
+
+    // Terrain raycast straight down from y=20 at (3.0, -4.0)
+    let expected_ty = gl_terrain_height(3.0, -4.0, 0.05, 2.0);
+    ray_set(3.0, 20.0, -4.0, 0.0, -1.0, 0.0);
+    let tt = ray_hit_terrain(0.05, 2.0, 50.0);
+    assert(tt > 0.0, "ray_hit_terrain hit");
+    assert(ray_hit_y() > expected_ty - 0.02 && ray_hit_y() < expected_ty + 0.02, "ray_hit_terrain exact height");
+
+    // Camera screen-center raycast
+    gl_camera(60.0, 0.0, 2.0, 6.0, 0.0, 2.0, 0.0);
+    ray_from_screen(640.0, 360.0);
+    let tc = ray_hit_sphere(0.0, 2.0, 0.0, 1.0);
+    assert(tc > 4.99 && tc < 5.01, "ray_from_screen center hits target at t=5.0");
+    println("  [PASS] 3D raycast picking (sphere, AABB, terrain, screen-to-world)");
+
+    // 3. Immediate-Mode UI Widgets (ui_panel, ui_button, ui_slider, ui_checkbox)
+    let slider_val: f32 = 1.0;
+    let flag = false;
+    let clicks = 0;
+
+    // Frame 1: mouse hovering outside panel
+    ui_set_input(900.0, 400.0, false);
+    ui_begin();
+    ui_panel("Inspector", 20.0, 20.0, 260.0, 260.0);
+    if ui_button("Reset", 36.0, 60.0, 120.0, 30.0) { clicks += 1; }
+    slider_val = ui_slider("Speed", 36.0, 110.0, 200.0, slider_val, 0.0, 5.0);
+    flag = ui_checkbox("Wireframe", 36.0, 165.0, flag);
+    assert(!ui_wants_mouse(), "outside panel -> wants_mouse == false");
+    ui_end();
+    assert(clicks == 0 && !flag, "no spurious click");
+
+    // Frame 2: click button at (60, 72)
+    ui_set_input(60.0, 72.0, true);
+    ui_begin();
+    ui_panel("Inspector", 20.0, 20.0, 260.0, 260.0);
+    if ui_button("Reset", 36.0, 60.0, 120.0, 30.0) { clicks += 1; }
+    assert(ui_wants_mouse(), "inside panel -> wants_mouse == true");
+    ui_end();
+    assert(clicks == 1, "ui_button clicked once");
+
+    // Frame 3: still holding mouse -> button must NOT fire again
+    ui_set_input(60.0, 72.0, true);
+    ui_begin();
+    if ui_button("Reset", 36.0, 60.0, 120.0, 30.0) { clicks += 1; }
+    ui_end();
+    assert(clicks == 1, "ui_button does not double-fire while held");
+
+    // Frame 4: release mouse
+    ui_set_input(136.0, 132.0, false);
+    ui_begin();
+    slider_val = ui_slider("Speed", 36.0, 110.0, 200.0, slider_val, 0.0, 5.0);
+    ui_end();
+
+    // Frame 5: drag slider to exact midpoint (x=36 + 100 = 136 -> val=2.5)
+    ui_set_input(136.0, 132.0, true);
+    ui_begin();
+    slider_val = ui_slider("Speed", 36.0, 110.0, 200.0, slider_val, 0.0, 5.0);
+    ui_end();
+    assert(slider_val > 2.49 && slider_val < 2.51, "ui_slider midpoint == 2.5");
+
+    // Frame 6: release, then Frame 7: click checkbox at (45, 172)
+    ui_set_input(45.0, 172.0, false);
+    ui_begin();
+    flag = ui_checkbox("Wireframe", 36.0, 165.0, flag);
+    ui_end();
+
+    ui_set_input(45.0, 172.0, true);
+    ui_begin();
+    flag = ui_checkbox("Wireframe", 36.0, 165.0, flag);
+    ui_end();
+    assert(flag, "ui_checkbox toggled true");
+    ui_clear_input();
+    println("  [PASS] immediate-mode UI (ui_panel, ui_button, ui_slider, ui_checkbox)");
+
+    println("--------------------------------------------------------------");
+    println("ALL CADL 10.4.0 SKINNED GLTF, RAYCAST & UI TESTS PASSED!");
+}

@@ -1,0 +1,6 @@
+fn main() {
+    let a = vec<i32>();
+    for i in 0..3 {
+        let b = a;
+    }
+}

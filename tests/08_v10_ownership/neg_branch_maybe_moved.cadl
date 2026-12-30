@@ -1,0 +1,6 @@
+fn main() {
+    let mut a = vec<i32>();
+    let cond = true;
+    if cond { let b = a; }
+    a.push(1);
+}

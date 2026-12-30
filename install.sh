@@ -1,123 +1,78 @@
 #!/usr/bin/env bash
+# CADL v10.0.0 One-Line Linux / macOS Installer
+# Run: curl -fsSL https://raw.githubusercontent.com/CreoxFlow/cadl/main/install.sh | bash
 set -euo pipefail
 
-INSTALL_DIR="${CADL_INSTALL_DIR:-$HOME/.cadl/bin}"
-REPO_RAW_BASE="${CADL_REPO_RAW_BASE:-https://raw.githubusercontent.com/CreoxFlow/cadl/main}"
-SKIP_VSIX=0
+REPO_RAW="https://raw.githubusercontent.com/CreoxFlow/cadl/main"
+CADL_HOME="$HOME/.cadl"
+BIN_DIR="$CADL_HOME/bin"
+mkdir -p "$BIN_DIR"
 
-for arg in "$@"; do
-    case "$arg" in
-        --skip-vsix) SKIP_VSIX=1 ;;
-        --dir=*) INSTALL_DIR="${arg#*=}" ;;
-        -h|--help)
-            echo "Usage: ./install.sh [--dir=/path/to/bin] [--skip-vsix]"
-            echo "   or: curl -fsSL https://raw.githubusercontent.com/CreoxFlow/cadl/main/install.sh | bash"
-            exit 0
-            ;;
-    esac
-done
+OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+  arm64|aarch64) ARCH="arm64" ;;
+  *) ARCH="x64" ;;
+esac
+case "$OS_NAME" in
+  darwin) PLATFORM="macos" ;;
+  *) PLATFORM="linux" ;;
+esac
 
-download_file() {
-    local url="$1"
-    local dst="$2"
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$dst"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$dst" "$url"
-    else
-        echo "Error: curl or wget is required for remote install." >&2
-        exit 1
-    fi
-}
+ARTIFACT="cadlc-${PLATFORM}-${ARCH}"
+RELEASE_URL="https://github.com/CreoxFlow/cadl/releases/latest/download/${ARTIFACT}"
 
-echo "=== CADL v9.0.0 Installer ==="
+echo ""
+echo "=== Installing CADL v10.0.0 Toolchain (${PLATFORM}-${ARCH}) ==="
 
-# Check prerequisites
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "Warning: python3 not found. Please install Python 3.10+ first." >&2
-fi
-if ! command -v gcc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1; then
-    echo "Warning: No C compiler (gcc/clang) found on PATH." >&2
-    if [ "$(uname -s)" = "Darwin" ]; then
-        echo "  Install with: xcode-select --install" >&2
-    else
-        echo "  Install with: sudo apt install build-essential   (Ubuntu/Debian)" >&2
-    fi
+INSTALLED_STANDALONE=0
+if command -v curl >/dev/null 2>&1; then
+  if curl -fsSL "$RELEASE_URL" -o "$BIN_DIR/cadlc.tmp" 2>/dev/null && [ -s "$BIN_DIR/cadlc.tmp" ]; then
+    mv "$BIN_DIR/cadlc.tmp" "$BIN_DIR/cadlc"
+    chmod +x "$BIN_DIR/cadlc"
+    INSTALLED_STANDALONE=1
+    echo "  [OK] Downloaded standalone native cadlc (${ARTIFACT}, zero Python dependency)"
+  else
+    rm -f "$BIN_DIR/cadlc.tmp"
+  fi
 fi
 
-SCRIPT_DIR=""
-if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-fi
-
-mkdir -p "$INSTALL_DIR"
-
-# Locate local cadlc.py or download directly from GitHub
-CADLC_SRC=""
-if [ -n "$SCRIPT_DIR" ]; then
-    if [ -f "$SCRIPT_DIR/bin/cadlc.py" ]; then
-        CADLC_SRC="$SCRIPT_DIR/bin/cadlc.py"
-    elif [ -f "$SCRIPT_DIR/cadlc.py" ]; then
-        CADLC_SRC="$SCRIPT_DIR/cadlc.py"
-    fi
-fi
-
-if [ -n "$CADLC_SRC" ]; then
-    echo "Copying cadlc.py from $CADLC_SRC ..."
-    cp "$CADLC_SRC" "$INSTALL_DIR/cadlc.py"
-else
-    echo "Downloading cadlc.py from $REPO_RAW_BASE/bin/cadlc.py ..."
-    download_file "$REPO_RAW_BASE/bin/cadlc.py" "$INSTALL_DIR/cadlc.py"
-fi
-chmod +x "$INSTALL_DIR/cadlc.py"
-
-cat > "$INSTALL_DIR/cadlc" << 'SHIM_EOF'
+if [ "$INSTALLED_STANDALONE" -eq 0 ]; then
+  echo "  Standalone binary not yet published; installing cadlc.py + launcher..."
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
+  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/bin/cadlc.py" ]; then
+    cp "$SCRIPT_DIR/bin/cadlc.py" "$BIN_DIR/cadlc.py"
+  elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/cadlc.py" ]; then
+    cp "$SCRIPT_DIR/cadlc.py" "$BIN_DIR/cadlc.py"
+  else
+    curl -fsSL "$REPO_RAW/bin/cadlc.py" -o "$BIN_DIR/cadlc.py"
+  fi
+  cat << 'SHIM' > "$BIN_DIR/cadlc"
 #!/usr/bin/env bash
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$DIR/cadlc.py" "$@"
-SHIM_EOF
-chmod +x "$INSTALL_DIR/cadlc"
+exec python3 "$(dirname "$0")/cadlc.py" "$@"
+SHIM
+  chmod +x "$BIN_DIR/cadlc"
+  echo "  [OK] Installed $BIN_DIR/cadlc"
+fi
 
-PATH_LINE="export PATH=\"$INSTALL_DIR:\$PATH\""
-for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
-    if [ -f "$rc" ]; then
-        if ! grep -Fq "$INSTALL_DIR" "$rc"; then
-            printf '\n# CADL Toolchain\n%s\n' "$PATH_LINE" >> "$rc"
-            echo "Added $INSTALL_DIR to $rc"
-        fi
-    fi
+# Add to PATH in shell profile
+for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+  if [ -f "$rc" ] && ! grep -q "$BIN_DIR" "$rc" 2>/dev/null; then
+    echo "export PATH=\"$BIN_DIR:\$PATH\"" >> "$rc"
+  fi
 done
-export PATH="$INSTALL_DIR:$PATH"
+export PATH="$BIN_DIR:$PATH"
 
-# Install VS Code extension (.vsix)
-if [ "$SKIP_VSIX" -eq 0 ]; then
-    VSIX_DST="$INSTALL_DIR/cadl-language-9.0.0.vsix"
-    VSIX_SRC=""
-    if [ -n "$SCRIPT_DIR" ]; then
-        if [ -f "$SCRIPT_DIR/editors/vscode/cadl-language-9.0.0.vsix" ]; then
-            VSIX_SRC="$SCRIPT_DIR/editors/vscode/cadl-language-9.0.0.vsix"
-        elif [ -f "$SCRIPT_DIR/cadl-language-9.0.0.vsix" ]; then
-            VSIX_SRC="$SCRIPT_DIR/cadl-language-9.0.0.vsix"
-        fi
-    fi
-    if [ -n "$VSIX_SRC" ]; then
-        cp "$VSIX_SRC" "$VSIX_DST"
-    else
-        download_file "$REPO_RAW_BASE/editors/vscode/cadl-language-9.0.0.vsix" "$VSIX_DST" || true
-    fi
-    if [ -f "$VSIX_DST" ] && command -v code >/dev/null 2>&1; then
-        echo "Installing VS Code extension..."
-        code --install-extension "$VSIX_DST" --force >/dev/null 2>&1 || true
-        echo "VS Code extension installed!"
-    elif [ -f "$VSIX_DST" ]; then
-        echo "Note: VS Code CLI ('code') not found. Install $VSIX_DST manually from Extensions -> Install from VSIX."
-    fi
+# Auto-install VS Code extension if `code` is available
+if command -v code >/dev/null 2>&1; then
+  TMP_VSIX="$(mktemp /tmp/cadl-XXXXXX.vsix)"
+  if curl -fsSL "$REPO_RAW/editors/vscode/cadl-language-9.0.0.vsix" -o "$TMP_VSIX" 2>/dev/null; then
+    code --install-extension "$TMP_VSIX" --force >/dev/null 2>&1 && echo "  [OK] Installed CADL VS Code extension" || true
+  fi
+  rm -f "$TMP_VSIX"
 fi
 
 echo ""
-echo "Running 'cadlc doctor'..."
-"$INSTALL_DIR/cadlc" doctor
+"$BIN_DIR/cadlc" doctor
 echo ""
-echo "CADL v9.0.0 is ready! Start coding in 10 seconds:"
-echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
-echo "  cadlc init hello_cadl && cd hello_cadl && cadlc run"
+echo "CADL installed! Open a new terminal and run: cadlc new my_game"

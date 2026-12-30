@@ -1,0 +1,6 @@
+fn make_v() -> vec<i32> {
+    let v = vec<i32>();
+    defer { v.free(); }
+    return v;
+}
+fn main() { let _ = make_v(); }

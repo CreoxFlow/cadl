@@ -1,0 +1,61 @@
+struct Body {
+    x: f32,
+    y: f32,
+    z: f32,
+    vx: f32,
+    vy: f32,
+    vz: f32,
+}
+
+fn main() {
+    let n = 500;
+    let steps = 120;
+    let dt: f32 = 0.01;
+    let eps: f32 = 0.001;
+    arena sim(65536) {
+        let b: soa<Body> = soa<Body>(n);
+        for i in 0..n {
+            let fi = to_f32(i);
+            b.x[i] = (fi * 0.37) - 90.0;
+            b.y[i] = (fi * 0.23) - 55.0;
+            b.z[i] = (fi * 0.19) - 45.0;
+            b.vx[i] = 0.0;
+            b.vy[i] = 0.0;
+            b.vz[i] = 0.0;
+        }
+        for s in 0..steps {
+            for i in 0..n {
+                let xi = b.x[i];
+                let yi = b.y[i];
+                let zi = b.z[i];
+                let ax: f32 = 0.0;
+                let ay: f32 = 0.0;
+                let az: f32 = 0.0;
+                for j in 0..n {
+                    let dx = b.x[j] - xi;
+                    let dy = b.y[j] - yi;
+                    let dz = b.z[j] - zi;
+                    let dist2 = dx * dx + dy * dy + dz * dz + eps;
+                    let inv = 1.0 / sqrt(dist2);
+                    let f = inv * inv * inv;
+                    ax += dx * f;
+                    ay += dy * f;
+                    az += dz * f;
+                }
+                b.vx[i] += ax * dt;
+                b.vy[i] += ay * dt;
+                b.vz[i] += az * dt;
+            }
+            for i in 0..n {
+                b.x[i] += b.vx[i] * dt;
+                b.y[i] += b.vy[i] * dt;
+                b.z[i] += b.vz[i] * dt;
+            }
+        }
+        let sum: f32 = 0.0;
+        for i in 0..n {
+            sum += b.x[i] + b.y[i] + b.z[i];
+        }
+        println(f"nbody={sum:.2f}");
+    }
+}

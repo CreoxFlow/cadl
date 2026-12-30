@@ -1,0 +1,4 @@
+import c "does_not_exist.h";
+fn main() {
+    println("unreachable");
+}

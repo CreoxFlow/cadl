@@ -1,0 +1,5 @@
+fn main() {
+    let t = spawn { return 1; };
+    let a = t.join();
+    let b = t.join();
+}

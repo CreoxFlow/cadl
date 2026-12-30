@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified CADL v9.0.0 Regression Test Runner."""
+"""Unified CADL v10.0.0 Regression Test Runner."""
 import argparse
 import os
 import subprocess
@@ -15,9 +15,15 @@ def run_cmd(cmd, cwd=None):
     return p.returncode, p.stdout, dt
 
 
+def cadlc_cmd(cadlc_path, *args):
+    if cadlc_path.endswith(".py"):
+        return [sys.executable, cadlc_path] + list(args)
+    return [cadlc_path] + list(args)
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Run all CADL regression tests")
-    ap.add_argument("--cadlc", default="", help="Path to cadlc.py (defaults to ../cadlc.py)")
+    ap = argparse.ArgumentParser(description="Run all CADL v10.0.0 regression tests")
+    ap.add_argument("--cadlc", default="", help="Path to cadlc.py or standalone cadlc binary")
     ap.add_argument("--release", action="store_true", help="Run positive tests in release mode")
     ap.add_argument("--debug", action="store_true", help="Run positive tests in --debug mode")
     ap.add_argument("--sanitize", action="store_true", help="Run positive tests in --debug --sanitize mode (Linux/macOS)")
@@ -28,7 +34,7 @@ def main():
     default_root = os.path.abspath(os.path.join(tests_root, "..", "cadlc.py"))
     cadlc = os.path.abspath(args.cadlc) if args.cadlc else (default_bin if os.path.isfile(default_bin) else default_root)
     if not os.path.isfile(cadlc):
-        print(f"ERROR: cadlc.py not found at {cadlc}", file=sys.stderr)
+        print(f"ERROR: cadlc not found at {cadlc}", file=sys.stderr)
         sys.exit(1)
 
     modes = []
@@ -48,6 +54,9 @@ def main():
         ("04_phase2_modules", "test_modules_v86.cadl"),
         ("05_phase3_3d_capsule_pbr", "test_phase3_v87.cadl"),
         ("06_phase4_gltf_hud", "test_phase4_v88.cadl"),
+        ("08_v10_ownership", "test_ownership_v101.cadl"),
+        ("09_v10_c_interop", "test_c_interop_v102.cadl"),
+        ("11_v10_skinned_raycast_ui", "test_v104_engine.cadl"),
     ]
 
     negative_tests = [
@@ -60,11 +69,26 @@ def main():
         ("04_phase2_modules", "neg_priv_const_ns.cadl"),
         ("04_phase2_modules", "neg_priv_fn_ns.cadl"),
         ("04_phase2_modules", "neg_priv_from.cadl"),
+        ("08_v10_ownership", "neg_branch_maybe_moved.cadl"),
+        ("08_v10_ownership", "neg_defer_double_free.cadl"),
+        ("08_v10_ownership", "neg_double_free.cadl"),
+        ("08_v10_ownership", "neg_double_join_task.cadl"),
+        ("08_v10_ownership", "neg_loop_move_outer.cadl"),
+        ("08_v10_ownership", "neg_return_with_defer_free.cadl"),
+        ("08_v10_ownership", "neg_send_closed_chan.cadl"),
+        ("08_v10_ownership", "neg_use_after_free.cadl"),
+        ("08_v10_ownership", "neg_use_after_move_into_struct.cadl"),
+        ("08_v10_ownership", "neg_use_after_move_map.cadl"),
+        ("08_v10_ownership", "neg_use_after_move_struct.cadl"),
+        ("08_v10_ownership", "neg_use_after_move_vec.cadl"),
+        ("09_v10_c_interop", "neg_c_missing_header.cadl"),
+        ("09_v10_c_interop", "neg_c_type_mismatch.cadl"),
     ]
 
     compile_only_demos = [
         ("05_phase3_3d_capsule_pbr", "demo_3d_v87.cadl"),
         ("06_phase4_gltf_hud", "demo_gltf_hud_v88.cadl"),
+        ("11_v10_skinned_raycast_ui", "demo_v104_3d_ui_raycast.cadl"),
     ]
 
     passed = 0
@@ -75,30 +99,30 @@ def main():
         nonlocal passed, failed
         if ok:
             passed += 1
-            print(f"  [PASS] {label:<48s} ({dt_ms:6.0f} ms)")
+            print(f"  [PASS] {label:<54s} ({dt_ms:6.0f} ms)")
         else:
             failed += 1
-            print(f"  [FAIL] {label:<48s} ({dt_ms:6.0f} ms)")
+            print(f"  [FAIL] {label:<54s} ({dt_ms:6.0f} ms)")
             for line in out.strip().splitlines()[-12:]:
                 print(f"         {line}")
 
-    print(f"=== CADL Unified Test Suite ({cadlc}) ===")
+    print(f"=== CADL v10.0.0 Unified Test Suite ({cadlc}) ===")
 
     # 1. Doctor check
-    rc, out, dt = run_cmd([sys.executable, cadlc, "doctor"])
+    rc, out, dt = run_cmd(cadlc_cmd(cadlc, "doctor"))
     report("toolchain: cadlc doctor", rc == 0 and "PASS" in out, dt, out)
 
     # 2. Positive runtime suites
     for mode_name, extra in modes:
         for folder, fn in positive_tests:
             cwd = os.path.join(tests_root, folder)
-            rc, out, dt = run_cmd([sys.executable, cadlc, "run", fn, "--no-cache"] + extra, cwd=cwd)
+            rc, out, dt = run_cmd(cadlc_cmd(cadlc, "run", fn, "--no-cache") + extra, cwd=cwd)
             report(f"{folder}/{fn} [{mode_name}]", rc == 0, dt, out)
 
     # 3. Negative compile-error suites
     for folder, fn in negative_tests:
         cwd = os.path.join(tests_root, folder)
-        rc, out, dt = run_cmd([sys.executable, cadlc, "check", fn], cwd=cwd)
+        rc, out, dt = run_cmd(cadlc_cmd(cadlc, "check", fn), cwd=cwd)
         report(f"{folder}/{fn} [expect-error]", rc != 0, dt, out)
 
     # 4. 3D Demo compile checks
@@ -106,16 +130,22 @@ def main():
         for folder, fn in compile_only_demos:
             cwd = os.path.join(tests_root, folder)
             out_bin = os.path.join(td, os.path.splitext(fn)[0] + (".exe" if os.name == "nt" else ""))
-            rc, out, dt = run_cmd([sys.executable, cadlc, "build", fn, "-o", out_bin, "--no-cache"], cwd=cwd)
+            rc, out, dt = run_cmd(cadlc_cmd(cadlc, "build", fn, "-o", out_bin, "--no-cache"), cwd=cwd)
             report(f"{folder}/{fn} [build]", rc == 0 and os.path.isfile(out_bin), dt, out)
 
-    # 5. LSP end-to-end test suite
+    # 5. Phase 3 incremental .o cache + PCH + live hot-reload suite
+    v103_dir = os.path.join(tests_root, "10_v10_incremental_hotreload")
+    v103_script = os.path.join(v103_dir, "run_v103_tests.py")
+    rc, out, dt = run_cmd([sys.executable, v103_script, cadlc], cwd=v103_dir)
+    report("10_v10_incremental_hotreload/run_v103_tests.py", rc == 0, dt, out)
+
+    # 6. LSP end-to-end test suite
     lsp_script = os.path.join(tests_root, "07_phase5_lsp", "test_lsp_v89.py")
     rc, out, dt = run_cmd([sys.executable, lsp_script, cadlc])
     report("07_phase5_lsp/test_lsp_v89.py [lsp]", rc == 0, dt, out)
 
     total_s = time.perf_counter() - t_start
-    print("-" * 68)
+    print("-" * 74)
     print(f"Summary: {passed} passed, {failed} failed in {total_s:.2f}s")
     sys.exit(0 if failed == 0 else 1)
 

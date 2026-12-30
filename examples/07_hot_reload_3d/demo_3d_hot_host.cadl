@@ -1,0 +1,42 @@
+// Run with live hot-reload:
+//   cadlc watch --hot demo_3d_hot_logic.cadl --host demo_3d_hot_host.cadl
+fn main() {
+    let lib_path = "./libdemo_3d_hot_logic.so";
+    if file_exists("demo_3d_hot_logic.dll") {
+        lib_path = "demo_3d_hot_logic.dll";
+    }
+    let lib = hot_open(lib_path);
+    let state = hot_state_alloc(8);
+
+    gl_open("CADL 10.3.0 Live 3D Hot-Reload Demo (Edit demo_3d_hot_logic.cadl & Save!)", 960, 600);
+    let pbr = gl_pbr_init();
+    let last = clock_ms();
+
+    while gl_running() {
+        let now = clock_ms();
+        let dt = to_f32((now - last) * 0.001);
+        last = now;
+        if dt > 0.05 { dt = 0.05; }
+
+        if hot_reload(lib) {
+            println(f"[3D Host] Live hot-reloaded! version={hot_version(lib)} ticks={hot_state_get_i32(state, 3)}");
+        }
+        hot_call_state(lib, "tick_3d", state, dt);
+
+        let angle = hot_state_get_f32(state, 0);
+        let bob = hot_state_get_f32(state, 2);
+        let color = hot_state_get_i32(state, 4);
+
+        gl_begin(0.06, 0.09, 0.16);
+        gl_camera(65.0, 0.0, 2.8, 6.2, 0.0, 1.1, 0.0);
+        gl_sky_gradient(0x1A2438, 0x0B0F1A, 0x080A10);
+        gl_pbr_use(pbr, 0.0, 2.8, 6.2, 0.5, 0.85, 0.35);
+        gl_pbr_material(pbr, 0.15, 0.40, 1.0, 0.70);
+        gl_cube(0.0, -0.25, 0.0, 12.0, 0.5, 12.0, 0.0, 0.0, 0.0, 0x263248);
+        gl_cube(0.0, bob, 0.0, 1.4, 1.4, 1.4, angle, angle * 0.7, 0.0, color);
+        gl_end();
+    }
+
+    hot_state_free(state);
+    hot_close(lib);
+}

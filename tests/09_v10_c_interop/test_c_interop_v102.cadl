@@ -1,0 +1,79 @@
+import c "c_math.h";
+import c "c_extra.h" as ce with "c_extra_impl.c";
+import c <math.h> as cmath link "m";
+
+fn main() {
+    println("--------------------------------------------------------------");
+    println("=== CADL 10.2.0 Automatic C Header Interop Test Suite ===");
+
+    // 1. #define constants & anonymous C enum constants
+    assert(C_MAX_UNITS == 64, "C_MAX_UNITS");
+    assert(C_MAGIC_FLAG == 16, "C_MAGIC_FLAG");
+    assert(C_GRAVITY > 9.8 && C_GRAVITY < 9.82, "C_GRAVITY");
+    assert(C_PI_APPROX > 3.14 && C_PI_APPROX < 3.15, "C_PI_APPROX");
+    assert(C_ENGINE_TAG == "CADL-C99", "C_ENGINE_TAG");
+    assert(CFLAG_NONE == 0 && CFLAG_SOLID == 1 && CFLAG_TRIGGER == 2, "anonymous C enum");
+    println("  [PASS] #define constants & anonymous C enum");
+
+    // 2. Multi-header C structs, static inline fn, and auto-linked companion c_math.c
+    let a = CVec2 { x: 3.0, y: 4.0 };
+    let b = CVec2 { x: 1.0, y: 2.0 };
+    let s = cvec2_add(a, b);
+    assert(s.x == 4.0 && s.y == 6.0, "static inline cvec2_add");
+    let d = cvec2_dot(a, b);
+    assert(d == 11.0, "cvec2_dot");
+    let ln = cvec2_len(a);
+    assert(ln > 4.99 && ln < 5.01, "cvec2_len");
+    println("  [PASS] multi-header C structs, static inline & companion .c auto-link");
+
+    // 3. C typedefs, C named enums, nested C structs, and non-typedef struct tag
+    let eid: EntityId = 42;
+    let rad: Real = 2.0;
+    let body = CBody {
+        id: eid,
+        pos: a,
+        kind: CShapeKind::CSHAPE_BOX,
+        radius: rad,
+    };
+    let area = cbody_area(body);
+    assert(area > 15.99 && area < 16.01, "cbody_area box");
+    assert(cbody_describe(CShapeKind::CSHAPE_CIRCLE) == "circle", "cbody_describe circle");
+    assert(cbody_describe(CShapeKind::CSHAPE_CAPSULE) == "capsule", "cbody_describe capsule");
+
+    let tag = CTagInfo { id: 7, label: "hero" };
+    assert(ctag_label(tag) == "hero", "non-typedef struct CTagInfo");
+    println("  [PASS] C typedefs, named enums, nested structs & plain struct tags");
+
+    // 4. Opaque C heap handle (ptr) lifecycle
+    let h: ptr = cbody_heap_new(99, 1.0, 2.0, CShapeKind::CSHAPE_CIRCLE, 3.0);
+    assert(cbody_heap_get_id(h) == 99, "cbody_heap_get_id");
+    cbody_heap_free(h);
+    println("  [PASS] opaque C ptr handle allocation & cleanup");
+
+    // 5. Namespaced C import (`as ce`) with explicit `with "c_extra_impl.c"`
+    let p = ce.CPair { a: 12, b: 30 };
+    assert(ce.c_pair_sum(p) == 42, "ce.c_pair_sum");
+    assert(ce.CE_SCALE == 10, "ce.CE_SCALE");
+    assert(ce.c_scale_add(2, 5) == 70, "ce.c_scale_add");
+    println("  [PASS] namespaced C import (as ce) + explicit 'with' C source");
+
+    // 6. System C header interop (`import c <math.h> as cmath link "m"`)
+    let hyp = cmath.hypot(3.0, 4.0);
+    assert(hyp > 4.999 && hyp < 5.001, "cmath.hypot");
+    assert(cmath.M_PI > 3.1415 && cmath.M_PI < 3.1416, "cmath.M_PI");
+    println("  [PASS] system C header (<math.h>) + link 'm'");
+
+    // 7. C struct stored natively inside a CADL generational pool<CVec2>
+    arena frame(4096) {
+        let vp: pool<CVec2> = pool<CVec2>(8);
+        let hv = vp.spawn();
+        vp[hv].x = 10.0;
+        vp[hv].y = 20.0;
+        assert(vp.alive(hv), "pool<CVec2> alive");
+        assert(vp[hv].x == 10.0 && vp[hv].y == 20.0, "pool<CVec2> fields");
+    }
+    println("  [PASS] C struct interoperable with CADL pool<CVec2>");
+
+    println("--------------------------------------------------------------");
+    println("ALL CADL 10.2.0 C HEADER INTEROP TESTS PASSED!");
+}

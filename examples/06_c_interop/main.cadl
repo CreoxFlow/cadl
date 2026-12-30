@@ -1,0 +1,11 @@
+// CADL v10.0.0 — Automatic C99 Header Interop Example
+import c "c_math.h" as cm;
+
+fn main() {
+    let a: cm.CVec2 = cm.CVec2 { x: 1.0, y: 2.0 };
+    let b: cm.CVec2 = cm.CVec2 { x: 2.0, y: 2.0 };
+    let sum: cm.CVec2 = cm.cvec2_add(a, b);
+    let len: f32 = cm.cvec2_len(sum);
+    let dot: f32 = cm.cvec2_dot(a, b);
+    println(f"C99 interop: sum=({sum.x:.1f}, {sum.y:.1f}), |sum|={len:.2f}, dot={dot:.1f}");
+}

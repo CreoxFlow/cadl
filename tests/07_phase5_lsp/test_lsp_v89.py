@@ -124,7 +124,7 @@ def main():
         try:
             # 1. Initialize
             init_res = client.request("initialize", {"processId": os.getpid(), "rootUri": path_to_uri(td), "capabilities": {}})
-            assert init_res["serverInfo"]["version"] == "9.0.0", f"Unexpected version: {init_res}"
+            assert init_res["serverInfo"]["version"] == "10.0.0", f"Unexpected version: {init_res}"
             assert init_res["capabilities"]["hoverProvider"] is True
             assert init_res["capabilities"]["definitionProvider"] is True
             assert init_res["capabilities"]["documentSymbolProvider"] is True
