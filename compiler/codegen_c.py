@@ -953,6 +953,8 @@ class CCodegen:
                 self.emit(f"static inline {ct} {on}_unwrap({on} o) {{ if (!o.is_some) {{ fprintf(stderr, \"CADL Panic: called Option<{et}>::unwrap() on None\\n\"); _CADL_PANIC_EXIT(); }} return o.val; }}")
                 self.emit(f"static inline {ct} {on}_unwrap_dbg({on} o, const char *f, int line) {{ if (!o.is_some) {{ fprintf(stderr, \"CADL Debug Panic [%s:%d]: called Option<{et}>::unwrap() on None\\n\", f, line); _CADL_PANIC_EXIT(); }} return o.val; }}")
                 self.emit(f"static inline {ct} {on}_unwrap_or({on} o, {ct} def) {{ return o.is_some ? o.val : def; }}")
+                self.emit(f"static inline {ct} {on}_expect({on} o, const char *msg) {{ if (!o.is_some) {{ fprintf(stderr, \"CADL Panic: %s\\n\", msg); _CADL_PANIC_EXIT(); }} return o.val; }}")
+                self.emit(f"static inline {ct} {on}_expect_dbg({on} o, const char *msg, const char *f, int line) {{ if (!o.is_some) {{ fprintf(stderr, \"CADL Debug Panic [%s:%d]: %s\\n\", f, line, msg); _CADL_PANIC_EXIT(); }} return o.val; }}")
                 self.emit()
             elif kind == "res":
                 ok_t, err_t = payload
@@ -966,6 +968,8 @@ class CCodegen:
                 self.emit(f"static inline {ct_ok} {rn}_unwrap({rn} r) {{ if (!r.is_ok) {{ fprintf(stderr, \"CADL Panic: called Result<{ok_t}, {err_t}>::unwrap() on Err\\n\"); _CADL_PANIC_EXIT(); }} return r.val; }}")
                 self.emit(f"static inline {ct_ok} {rn}_unwrap_dbg({rn} r, const char *f, int line) {{ if (!r.is_ok) {{ fprintf(stderr, \"CADL Debug Panic [%s:%d]: called Result<{ok_t}, {err_t}>::unwrap() on Err\\n\", f, line); _CADL_PANIC_EXIT(); }} return r.val; }}")
                 self.emit(f"static inline {ct_ok} {rn}_unwrap_or({rn} r, {ct_ok} def) {{ return r.is_ok ? r.val : def; }}")
+                self.emit(f"static inline {ct_ok} {rn}_expect({rn} r, const char *msg) {{ if (!r.is_ok) {{ fprintf(stderr, \"CADL Panic: %s\\n\", msg); _CADL_PANIC_EXIT(); }} return r.val; }}")
+                self.emit(f"static inline {ct_ok} {rn}_expect_dbg({rn} r, const char *msg, const char *f, int line) {{ if (!r.is_ok) {{ fprintf(stderr, \"CADL Debug Panic [%s:%d]: %s\\n\", f, line, msg); _CADL_PANIC_EXIT(); }} return r.val; }}")
                 self.emit(f"static inline {ct_err} {rn}_unwrap_err({rn} r) {{ if (r.is_ok) {{ fprintf(stderr, \"CADL Panic: called Result<{ok_t}, {err_t}>::unwrap_err() on Ok\\n\"); _CADL_PANIC_EXIT(); }} return r.err; }}")
                 self.emit(f"static inline {ct_err} {rn}_unwrap_err_dbg({rn} r, const char *f, int line) {{ if (r.is_ok) {{ fprintf(stderr, \"CADL Debug Panic [%s:%d]: called Result<{ok_t}, {err_t}>::unwrap_err() on Ok\\n\", f, line); _CADL_PANIC_EXIT(); }} return r.err; }}")
                 self.emit()
@@ -2809,6 +2813,20 @@ class CCodegen:
                         return f'{on}_unwrap_dbg({obj_c}, "{fn_esc}", {expr.line})'
                     return f"{on}_unwrap({obj_c})"
                 if expr.method == "unwrap_or": return f"{on}_unwrap_or({obj_c}, {self.emit_expr(expr.args[0])})"
+                if expr.method == "expect":
+                    msg_c = self.emit_expr(expr.args[0])
+                    if self.debug:
+                        fn_esc = expr.filename.replace("\\", "/")
+                        return f'{on}_expect_dbg({obj_c}, {msg_c}, "{fn_esc}", {expr.line})'
+                    return f"{on}_expect({obj_c}, {msg_c})"
+                if expr.method == "ok_or":
+                    err_t = self.infer_type(expr.args[0])
+                    rn = self.res_mangle(obj_t[7:-1], err_t)
+                    err_c = self.emit_expr(expr.args[0])
+                    self.try_counter += 1
+                    tv = f"_cadl_okor_{self.try_counter}"
+                    self.emit(f"{on} {tv} = {obj_c};")
+                    return f"({tv}.is_some ? (({rn}){{ .is_ok = true, .val = {tv}.val }}) : (({rn}){{ .is_ok = false, .err = {err_c} }}))"
             if obj_t.startswith("Result<") and obj_t.endswith(">"):
                 ok_t, err_t = _split_top_level_args(obj_t[7:-1])
                 rn = self.res_mangle(ok_t, err_t)
@@ -2821,11 +2839,29 @@ class CCodegen:
                         return f'{rn}_unwrap_dbg({obj_c}, "{fn_esc}", {expr.line})'
                     return f"{rn}_unwrap({obj_c})"
                 if expr.method == "unwrap_or": return f"{rn}_unwrap_or({obj_c}, {self.emit_expr(expr.args[0])})"
+                if expr.method == "expect":
+                    msg_c = self.emit_expr(expr.args[0])
+                    if self.debug:
+                        fn_esc = expr.filename.replace("\\", "/")
+                        return f'{rn}_expect_dbg({obj_c}, {msg_c}, "{fn_esc}", {expr.line})'
+                    return f"{rn}_expect({obj_c}, {msg_c})"
                 if expr.method == "unwrap_err":
                     if self.debug:
                         fn_esc = expr.filename.replace("\\", "/")
                         return f'{rn}_unwrap_err_dbg({obj_c}, "{fn_esc}", {expr.line})'
                     return f"{rn}_unwrap_err({obj_c})"
+                if expr.method == "ok":
+                    on = self.opt_mangle(ok_t)
+                    self.try_counter += 1
+                    tv = f"_cadl_rok_{self.try_counter}"
+                    self.emit(f"{rn} {tv} = {obj_c};")
+                    return f"({tv}.is_ok ? (({on}){{ .is_some = true, .val = {tv}.val }}) : (({on}){{ .is_some = false }}))"
+                if expr.method == "err":
+                    on = self.opt_mangle(err_t)
+                    self.try_counter += 1
+                    tv = f"_cadl_rerr_{self.try_counter}"
+                    self.emit(f"{rn} {tv} = {obj_c};")
+                    return f"(!{tv}.is_ok ? (({on}){{ .is_some = true, .val = {tv}.err }}) : (({on}){{ .is_some = false }}))"
             if _is_dyn_type(obj_t):
                 tname = _dyn_trait_name(obj_t)
                 tdecl = self.traits.get(tname)

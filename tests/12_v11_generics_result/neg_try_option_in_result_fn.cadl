@@ -1,0 +1,6 @@
+fn f() -> Option<i32> { return Some(1); }
+fn bad() -> Result<i32, str> {
+    let x = f()?;
+    return Ok(x);
+}
+fn main() { let _ = bad(); }

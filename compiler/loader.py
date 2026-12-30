@@ -382,31 +382,33 @@ def _subst_in_ast(node, subst: Dict[str, str]):
             if isinstance(v, (list, tuple)) or hasattr(v, "__dict__"):
                 _subst_in_ast(v, subst)
 
-def _unify_type(pattern: str, concrete: str, tparam_set: Set[str], bindings: Dict[str, str]):
+def _unify_type(pattern: str, concrete: str, tparam_set: Set[str], bindings: Dict[str, str], mangled_to_canon: Optional[Dict[str, str]] = None):
     if pattern in tparam_set:
         if pattern not in bindings:
             bindings[pattern] = concrete
         return
+    if mangled_to_canon and concrete in mangled_to_canon:
+        concrete = mangled_to_canon[concrete]
     if _is_fn_type(pattern) and _is_fn_type(concrete):
         pp, pr = _split_fn_type(pattern)
         cp, cr = _split_fn_type(concrete)
         if len(pp) == len(cp):
             for pa, ca in zip(pp, cp):
-                _unify_type(pa, ca, tparam_set, bindings)
-            _unify_type(pr, cr, tparam_set, bindings)
+                _unify_type(pa, ca, tparam_set, bindings, mangled_to_canon)
+            _unify_type(pr, cr, tparam_set, bindings, mangled_to_canon)
         return
     if _is_tuple_type(pattern) and _is_tuple_type(concrete):
         pe = _split_tuple_types(pattern)
         ce = _split_tuple_types(concrete)
         if len(pe) == len(ce):
             for pa, ca in zip(pe, ce):
-                _unify_type(pa, ca, tparam_set, bindings)
+                _unify_type(pa, ca, tparam_set, bindings, mangled_to_canon)
         return
     pbase, pargs = _parse_generic_type_str(pattern)
     cbase, cargs = _parse_generic_type_str(concrete)
     if pbase == cbase and len(pargs) == len(cargs):
         for pa, ca in zip(pargs, cargs):
-            _unify_type(pa, ca, tparam_set, bindings)
+            _unify_type(pa, ca, tparam_set, bindings, mangled_to_canon)
 
 def monomorphize_program(
     enums: List[EnumDecl],
@@ -599,6 +601,19 @@ def monomorphize_program(
             ot = _infer_light(expr.obj, env)
             if ot.startswith("vec<") and ot.endswith(">") and expr.method == "pop": return ot[4:-1]
             if ot.startswith("map<") and ot.endswith(">") and expr.method == "get": return ot[4:-1].split(",", 1)[1]
+            if ot.startswith("Option<") and ot.endswith(">"):
+                inner = ot[7:-1]
+                if expr.method in ("is_some", "is_none"): return "bool"
+                if expr.method in ("unwrap", "unwrap_or", "expect"): return inner
+                if expr.method == "ok_or" and expr.args: return f"Result<{inner},{_infer_light(expr.args[0], env)}>"
+            if ot.startswith("Result<") and ot.endswith(">"):
+                r_args = _split_top_level_args(ot[7:-1])
+                if len(r_args) == 2:
+                    if expr.method in ("is_ok", "is_err"): return "bool"
+                    if expr.method in ("unwrap", "unwrap_or", "expect"): return r_args[0]
+                    if expr.method == "unwrap_err": return r_args[1]
+                    if expr.method == "ok": return f"Option<{r_args[0]}>"
+                    if expr.method == "err": return f"Option<{r_args[1]}>"
             mret = _find_method_ret(ot, expr.method)
             return ensure_struct_type(mret) if mret else "void"
         if isinstance(expr, CallExpr):
@@ -650,7 +665,7 @@ def monomorphize_program(
                     eff_args = _resolve_call_args(tmpl.params, expr.args, expr.named_args, f"Function '{expr.callee}'", expr.filename, expr.line)
                     for p, arg_e in zip(tmpl.params, eff_args):
                         arg_t = _infer_light(arg_e, env)
-                        _unify_type(p.type_name, arg_t, tparam_set, bindings)
+                        _unify_type(p.type_name, arg_t, tparam_set, bindings, {v: k for k, v in instantiated_structs.items()})
                     missing = [tp for tp in tmpl.type_params if tp not in bindings]
                     if missing:
                         raise CadlError(
@@ -735,13 +750,38 @@ def monomorphize_program(
                     _process_stmts(st.else_body, local_env)
             elif isinstance(st, IfLetStmt):
                 _process_expr(st.expr, local_env)
-                _process_stmts(st.then_body, local_env)
+                it_t = _infer_light(st.expr, local_env)
+                then_env = dict(local_env)
+                if isinstance(st.pattern, CallExpr) and len(st.pattern.args) == 1 and isinstance(st.pattern.args[0], Ident):
+                    b_base, b_args = _parse_generic_type_str(it_t)
+                    bname = st.pattern.args[0].name
+                    if st.pattern.callee == "Some" and b_base == "Option" and b_args:
+                        then_env[bname] = b_args[0]
+                    elif st.pattern.callee == "Ok" and b_base == "Result" and len(b_args) == 2:
+                        then_env[bname] = b_args[0]
+                    elif st.pattern.callee == "Err" and b_base == "Result" and len(b_args) == 2:
+                        then_env[bname] = b_args[1]
+                _process_stmts(st.then_body, then_env)
                 if st.else_body:
                     _process_stmts(st.else_body, local_env)
             elif isinstance(st, MatchStmt):
-                _process_expr(st.target, local_env)
+                _process_expr(st.expr, local_env)
+                mt_t = _infer_light(st.expr, local_env)
+                m_base, m_args = _parse_generic_type_str(mt_t)
                 for arm in st.arms:
-                    _process_stmts(arm.body, local_env)
+                    arm_env = dict(local_env)
+                    pat = arm.pattern
+                    if isinstance(pat, CallExpr) and len(pat.args) == 1 and isinstance(pat.args[0], Ident):
+                        bname = pat.args[0].name
+                        if pat.callee == "Some" and m_base == "Option" and m_args:
+                            arm_env[bname] = m_args[0]
+                        elif pat.callee == "Ok" and m_base == "Result" and len(m_args) == 2:
+                            arm_env[bname] = m_args[0]
+                        elif pat.callee == "Err" and m_base == "Result" and len(m_args) == 2:
+                            arm_env[bname] = m_args[1]
+                    if arm.guard:
+                        _process_expr(arm.guard, arm_env)
+                    _process_stmts(arm.body, arm_env)
             elif isinstance(st, DeferStmt):
                 _process_stmts(st.body, local_env)
 

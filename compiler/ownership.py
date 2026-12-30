@@ -378,8 +378,10 @@ class OwnershipChecker:
             self._check_expr(stmt.expr, env, defer_freed)
             base = self._clone_env(env)
             e_then = self._clone_env(env)
-            if stmt.bind_var:
-                e_then[stmt.bind_var] = ("", "ALIVE", stmt.line, "")
+            if isinstance(stmt.pattern, CallExpr):
+                for _pa in stmt.pattern.args:
+                    if isinstance(_pa, Ident) and _pa.name != "_":
+                        e_then[_pa.name] = ("", "ALIVE", stmt.line, "")
             self._check_block(stmt.then_body, e_then, dict(defer_freed))
             e_else = self._clone_env(env)
             if stmt.else_body:

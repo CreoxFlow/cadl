@@ -57,6 +57,7 @@ def main():
         ("08_v10_ownership", "test_ownership_v101.cadl"),
         ("09_v10_c_interop", "test_c_interop_v102.cadl"),
         ("11_v10_skinned_raycast_ui", "test_v104_engine.cadl"),
+        ("12_v11_generics_result", "test_generics_result_v11.cadl"),
     ]
 
     negative_tests = [
@@ -83,6 +84,12 @@ def main():
         ("08_v10_ownership", "neg_use_after_move_vec.cadl"),
         ("09_v10_c_interop", "neg_c_missing_header.cadl"),
         ("09_v10_c_interop", "neg_c_type_mismatch.cadl"),
+        ("12_v11_generics_result", "neg_non_exhaustive_option.cadl"),
+        ("12_v11_generics_result", "neg_non_exhaustive_result.cadl"),
+        ("12_v11_generics_result", "neg_non_exhaustive_guarded_option.cadl"),
+        ("12_v11_generics_result", "neg_try_in_non_result_fn.cadl"),
+        ("12_v11_generics_result", "neg_try_err_type_mismatch.cadl"),
+        ("12_v11_generics_result", "neg_try_option_in_result_fn.cadl"),
     ]
 
     compile_only_demos = [

@@ -1,0 +1,6 @@
+fn f() -> Result<i32, i32> { return Err(404); }
+fn bad() -> Result<i32, str> {
+    let x = f()?;
+    return Ok(x);
+}
+fn main() { let _ = bad(); }

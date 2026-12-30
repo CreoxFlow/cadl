@@ -1400,10 +1400,20 @@ class TypeChecker:
                     if len(arg_types) != 1 or not self.compatible(inner_t, arg_types[0]):
                         raise CadlError(f"{ot}.unwrap_or() expects 1 argument of type '{inner_t}'", expr.filename, expr.line)
                     return inner_t
+                if expr.method == "expect":
+                    if len(arg_types) != 1 or arg_types[0] != "str":
+                        raise CadlError(f"{ot}.expect() expects 1 argument of type 'str'", expr.filename, expr.line)
+                    return inner_t
+                if expr.method == "ok_or":
+                    if len(arg_types) != 1:
+                        raise CadlError(f"{ot}.ok_or() expects 1 error argument", expr.filename, expr.line)
+                    res_t = f"Result<{inner_t},{arg_types[0]}>"
+                    expr._inferred_type = res_t
+                    return res_t
                 raise CadlError(
                     f"{ot} has no method '.{expr.method}()'",
                     expr.filename, expr.line,
-                    "Available Option methods: is_some(), is_none(), unwrap(), unwrap_or(default).",
+                    "Available Option methods: is_some(), is_none(), unwrap(), unwrap_or(default), expect(msg), ok_or(err).",
                 )
             if ot.startswith("Result<") and ot.endswith(">"):
                 ok_t, err_t = _split_top_level_args(ot[7:-1])
@@ -1419,14 +1429,30 @@ class TypeChecker:
                     if len(arg_types) != 1 or not self.compatible(ok_t, arg_types[0]):
                         raise CadlError(f"{ot}.unwrap_or() expects 1 argument of type '{ok_t}'", expr.filename, expr.line)
                     return ok_t
+                if expr.method == "expect":
+                    if len(arg_types) != 1 or arg_types[0] != "str":
+                        raise CadlError(f"{ot}.expect() expects 1 argument of type 'str'", expr.filename, expr.line)
+                    return ok_t
                 if expr.method == "unwrap_err":
                     if len(arg_types) != 0:
                         raise CadlError(f"{ot}.unwrap_err() takes 0 arguments", expr.filename, expr.line)
                     return err_t
+                if expr.method == "ok":
+                    if len(arg_types) != 0:
+                        raise CadlError(f"{ot}.ok() takes 0 arguments", expr.filename, expr.line)
+                    opt_t = f"Option<{ok_t}>"
+                    expr._inferred_type = opt_t
+                    return opt_t
+                if expr.method == "err":
+                    if len(arg_types) != 0:
+                        raise CadlError(f"{ot}.err() takes 0 arguments", expr.filename, expr.line)
+                    opt_t = f"Option<{err_t}>"
+                    expr._inferred_type = opt_t
+                    return opt_t
                 raise CadlError(
                     f"{ot} has no method '.{expr.method}()'",
                     expr.filename, expr.line,
-                    "Available Result methods: is_ok(), is_err(), unwrap(), unwrap_or(default), unwrap_err().",
+                    "Available Result methods: is_ok(), is_err(), unwrap(), unwrap_or(default), expect(msg), unwrap_err(), ok(), err().",
                 )
             if ot.startswith("Option<") and ot.endswith(">"):
                 if expr.method in ("is_some", "is_none"): return "bool"

@@ -1,0 +1,160 @@
+// CADL v11 Phase 1B: Monomorphized Generics, Result<T, E>, Option<T>, ? & Exhaustive Match
+
+struct Box<T> {
+    val: T,
+}
+
+impl<T> Box<T> {
+    fn get(self) -> T { return self.val; }
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B,
+}
+
+impl<A, B> Pair<A, B> {
+    fn left(self) -> A { return self.first; }
+    fn right(self) -> B { return self.second; }
+}
+
+fn identity<T>(x: T) -> T {
+    return x;
+}
+
+fn make_pair<A, B>(a: A, b: B) -> Pair<A, B> {
+    return Pair<A, B> { first: a, second: b };
+}
+
+fn swap_pair<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    return Pair<B, A> { first: p.second, second: p.first };
+}
+
+fn wrap_box<T>(v: T) -> Box<T> {
+    return Box<T> { val: v };
+}
+
+fn find_checked<T>(v: T, ok: bool) -> Option<T> {
+    if ok { return Some(v); }
+    return None;
+}
+
+fn validate_val<T>(v: T, ok: bool, msg: str) -> Result<T, str> {
+    if ok { return Ok(v); }
+    return Err(msg);
+}
+
+fn make_nested(x: i32, y: f32) -> Result<Box<Pair<i32, f32>>, str> {
+    if x < 0 { return Err("negative x"); }
+    let p = make_pair(x, y);
+    return Ok(wrap_box(p));
+}
+
+fn safe_div(a: i32, b: i32) -> Result<i32, str> {
+    if b == 0 { return Err("div by zero"); }
+    return Ok(a / b);
+}
+
+fn chained_try_res(a: i32, b: i32, c: i32) -> Result<i32, str> {
+    let q1 = safe_div(a, b)?;
+    let q2 = safe_div(q1, c)?;
+    return Ok(q2 + 1);
+}
+
+fn chained_try_opt(ok1: bool, ok2: bool) -> Option<i32> {
+    let a = find_checked(15, ok1)?;
+    let b = find_checked(27, ok2)?;
+    return Some(a + b);
+}
+
+fn opt_to_res_via_ok_or(ok: bool) -> Result<i32, str> {
+    let v = find_checked(99, ok).ok_or("missing value")?;
+    return Ok(v + 1);
+}
+
+fn try_with_defer(ok: bool) -> Result<i32, str> {
+    let v = vec<i32>();
+    defer { v.free(); }
+    v.push(1); v.push(2); v.push(3);
+    let x = validate_val(v.len, ok, "forced fail")?;
+    return Ok(x * 10);
+}
+
+fn main() {
+    // 1. Generic functions & structs + impl<T>
+    let id_i = identity(42);
+    assert(id_i == 42, "identity<i32>");
+    let id_s = identity("cadl");
+    assert(id_s == "cadl", "identity<str>");
+
+    let p = make_pair(7, 2.5);
+    assert(p.left() == 7, "Pair::left");
+    let sp = swap_pair(p);
+    assert(sp.right() == 7, "swap_pair");
+
+    // 2. Nested generic structs inside Result<Box<Pair<i32, f32>>, str> + exhaustive match
+    let nested_ok = make_nested(12, 3.5);
+    let got_a: i32 = 0;
+    match nested_ok {
+        Ok(b) => { got_a = b.get().left(); }
+        Err(e) => { assert(false, e); }
+    }
+    assert(got_a == 12, "nested Result<Box<Pair<i32, f32>>, str>");
+
+    let nested_err = make_nested(-5, 1.0);
+    assert(nested_err.is_err(), "nested err");
+    assert(nested_err.unwrap_err() == "negative x", "unwrap_err");
+
+    // 3. Option<T> & Result<T, E> full ergonomics: expect, ok, err, ok_or
+    let r_ok: Result<i32, str> = Ok(77);
+    let r_err: Result<i32, str> = Err("oops");
+    let o_from_ok = r_ok.ok();
+    let o_from_err = r_err.ok();
+    let e_from_ok = r_ok.err();
+    let e_from_err = r_err.err();
+    assert(o_from_ok.is_some(), "Result::ok on Ok");
+    assert(o_from_ok.expect("must be some") == 77, "Option::expect");
+    assert(o_from_err.is_none(), "Result::ok on Err");
+    assert(e_from_ok.is_none(), "Result::err on Ok");
+    assert(e_from_err.expect("must have err") == "oops", "Result::err on Err");
+    assert(r_ok.expect("must be ok") == 77, "Result::expect");
+
+    // 4. ? propagation on Result, Option, ok_or, and defer cleanup
+    let r1 = chained_try_res(100, 5, 2);
+    assert(r1.expect("r1") == 11, "chained_try_res ok");
+    let r2 = chained_try_res(100, 0, 2);
+    assert(r2.is_err(), "chained_try_res err");
+
+    let o1 = chained_try_opt(true, true);
+    assert(o1.expect("o1") == 42, "chained_try_opt some");
+    let o2 = chained_try_opt(true, false);
+    assert(o2.is_none(), "chained_try_opt none");
+
+    let conv_ok = opt_to_res_via_ok_or(true);
+    assert(conv_ok.expect("conv_ok") == 100, "ok_or ? ok");
+    let conv_err = opt_to_res_via_ok_or(false);
+    assert(conv_err.unwrap_err() == "missing value", "ok_or ? err");
+
+    // Verify defer frees vec cleanly on BOTH ok and early-err '?' paths (checked by ASan/LSan!)
+    assert(try_with_defer(true).expect("defer ok") == 30, "try_with_defer ok");
+    assert(try_with_defer(false).is_err(), "try_with_defer err");
+
+    // 5. Guarded match arm with unguarded fallback + if let
+    let opt_v: Option<i32> = Some(5);
+    let bucket: i32 = 0;
+    match opt_v {
+        Some(x) if x > 10 => { bucket = 2; }
+        Some(x) => { bucket = 1; }
+        None => { bucket = -1; }
+    }
+    assert(bucket == 1, "guarded match with fallback");
+
+    let unwrapped_box: i32 = 0;
+    let opt_box = find_checked(wrap_box(123), true);
+    if let Some(bx) = opt_box {
+        unwrapped_box = identity(bx).get();
+    }
+    assert(unwrapped_box == 123, "if let Some(generic Box)");
+
+    println("PASS: v11 Phase 1B generics, Result/Option, ? & exhaustive match");
+}
