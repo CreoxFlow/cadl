@@ -1,0 +1,226 @@
+// CADL 8.5.0 Phase 1 Comprehensive Test Suite
+// Tests: f-strings + format specs, 0..=N inclusive ranges, indexed loops,
+// fixed-size stack arrays [T; N], and labeled break/continue with defer cleanup.
+
+struct Pt {
+    x: i32,
+    y: i32,
+}
+
+struct Mat2 {
+    m: [f32; 4],
+}
+
+fn make_vec4(a: f32, b: f32, c: f32, d: f32) -> [f32; 4] {
+    let out: [f32; 4] = [a, b, c, d];
+    return out;
+}
+
+fn mutate_copy_and_sum(arr: [i32; 4]) -> i32 {
+    // Fixed arrays have value semantics: mutating 'arr' must not alter caller's array
+    arr[0] = 999;
+    let total: i32 = 0;
+    for v in arr {
+        total += v;
+    }
+    return total;
+}
+
+fn test_fstrings() {
+    let name = "CADL";
+    let ver: i32 = 85;
+    let big: i64 = 123456789012;
+    let pi: f32 = 3.14159;
+    let precise: f64 = 2.718281828;
+    let ok: bool = true;
+
+    let s1 = f"Hello {name} v{ver} ({ok})";
+    assert(s1 == "Hello CADL v85 (true)", "basic f-string interpolation");
+
+    let s2 = f"pi={pi:.2f}, e={precise:.4f}";
+    assert(s2 == "pi=3.14, e=2.7183", "float format specifiers");
+
+    let n: i32 = 42;
+    let s3 = f"pad={n:04d}, hex={255:x}, HEX={255:X}, h8={48879:08X}";
+    assert(s3 == "pad=0042, hex=ff, HEX=FF, h8=0000BEEF", "int/hex format specifiers");
+
+    let s4 = f"expr={ver + 15}, big={big}, braces={{ok}}";
+    assert(s4 == "expr=100, big=123456789012, braces={ok}", "expressions, i64, and escaped braces");
+
+    let p = Pt { x: 7, y: 9 };
+    let s5 = f"pt=({p.x}, {p.y})";
+    assert(s5 == "pt=(7, 9)", "struct field in f-string");
+    println("  [PASS] f-string interpolation & format specifiers");
+}
+
+fn test_inclusive_ranges() {
+    let sum_inc: i32 = 0;
+    for i in 1..=5 {
+        sum_inc += i;
+    }
+    assert(sum_inc == 15, "1..=5 sum should be 15");
+
+    let sum_exc: i32 = 0;
+    for i in 1..5 {
+        sum_exc += i;
+    }
+    assert(sum_exc == 10, "1..5 sum should be 10");
+
+    let single_count: i32 = 0;
+    for i in 0..=0 {
+        single_count += 1;
+        assert(i == 0, "0..=0 yields 0");
+    }
+    assert(single_count == 1, "0..=0 runs once");
+
+    let neg_count: i32 = 0;
+    let neg_sum: i32 = 0;
+    for k in -2..=2 {
+        neg_count += 1;
+        neg_sum += k;
+    }
+    assert(neg_count == 5, "-2..=2 has 5 iterations");
+    assert(neg_sum == 0, "-2..=2 sums to 0");
+    println("  [PASS] inclusive ranges (0..=N)");
+}
+
+fn test_indexed_loops() {
+    // 1. Over vec<str>
+    let words = ["alpha", "beta", "gamma"];
+    let acc = "";
+    for i, w in words {
+        acc = f"{acc}{i}:{w};";
+    }
+    assert(acc == "0:alpha;1:beta;2:gamma;", "indexed loop over vec<str>");
+
+    // 2. Over fixed-size array [i32; 4]
+    let nums: [i32; 4] = [10, 20, 30, 40];
+    let weighted: i32 = 0;
+    for i, v in nums {
+        weighted += i * v;
+    }
+    // 0*10 + 1*20 + 2*30 + 3*40 = 200
+    assert(weighted == 200, "indexed loop over [i32; 4]");
+
+    // 3. Over chan<i32> (with continue to verify index increments)
+    let ch = chan<i32>(4);
+    ch.send(100);
+    ch.send(200);
+    ch.send(300);
+    ch.close();
+    let ch_sum: i32 = 0;
+    let idx_sum: i32 = 0;
+    for i, val in ch {
+        if i == 1 {
+            continue;
+        }
+        idx_sum += i;
+        ch_sum += val;
+    }
+    assert(idx_sum == 2, "chan indexed loop skipped 1 -> 0 + 2 = 2");
+    assert(ch_sum == 400, "chan indexed loop 100 + 300 = 400");
+    println("  [PASS] indexed loops (vec, [T; N], chan)");
+}
+
+fn test_fixed_arrays() {
+    // Explicit literal with expected type
+    let a: [i32; 4] = [10, 20, 30, 40];
+    assert(a.len == 4, "a.len == 4");
+    assert(a[0] == 10 && a[3] == 40, "a indexing");
+
+    // Repeat literal
+    let z = [0; 8];
+    assert(z.len == 8, "z.len == 8");
+    z[3] = 99;
+    z[0] += 5;
+    assert(z[0] == 5 && z[3] == 99 && z[7] == 0, "repeat array mutation");
+
+    // Value semantics when passing to function
+    let mutated_sum = mutate_copy_and_sum(a);
+    assert(mutated_sum == 999 + 20 + 30 + 40, "function mutated local copy");
+    assert(a[0] == 10, "caller array unchanged (value semantics)");
+
+    // Return value & rvalue indexing
+    let v4 = make_vec4(1.0, 2.5, 3.5, 4.0);
+    assert(v4.len == 4, "returned [f32; 4].len");
+    assert(make_vec4(1.0, 2.5, 3.5, 4.0)[2] == 3.5, "rvalue fixed array indexing");
+
+    // Struct with fixed array field
+    let mat = Mat2 { m: [1.0, 0.0, 0.0, 1.0] };
+    mat.m[1] = 2.0;
+    assert(mat.m[0] == 1.0 && mat.m[1] == 2.0 && mat.m.len == 4, "struct fixed array field");
+
+    // Nested fixed arrays [[i32; 2]; 2]
+    let grid: [[i32; 2]; 2] = [[1, 2], [3, 4]];
+    grid[1][0] = 30;
+    assert(grid[0][0] == 1 && grid[0][1] == 2 && grid[1][0] == 30 && grid[1][1] == 4, "nested 2D fixed array");
+
+    // Fixed array of structs [Pt; 2]
+    let pts: [Pt; 2] = [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }];
+    assert(pts.len == 2, "struct array len");
+    assert(pts[0].x + pts[1].y == 5, "struct array field read");
+    println("  [PASS] fixed-size stack arrays ([T; N])");
+}
+
+fn test_labeled_loops() {
+    // 1. Labeled break 'outer from nested for-range with defer + local vec RAII
+    let defer_hits: i32 = 0;
+    let found_r: i32 = -1;
+    let found_c: i32 = -1;
+    'outer: for r in 0..=4 {
+        let scratch = [r, r + 1];
+        defer { defer_hits += 1; }
+        for c in 0..=4 {
+            if r == 2 && c == 3 {
+                found_r = r;
+                found_c = c;
+                break 'outer;
+            }
+        }
+    }
+    assert(found_r == 2 && found_c == 3, "break 'outer stopped at (2, 3)");
+    assert(defer_hits == 3, "break 'outer ran defer for r=0,1,2 (3 times)");
+
+    // 2. Labeled continue 'rows skipping rest of inner loop
+    let row_sum: i32 = 0;
+    let cont_defers: i32 = 0;
+    'rows: for r in 0..=3 {
+        defer { cont_defers += 1; }
+        for c in 0..=3 {
+            if c == 2 {
+                continue 'rows;
+            }
+            row_sum += 1;
+        }
+    }
+    // 4 rows * 2 cols (c=0,1) = 8
+    assert(row_sum == 8, "continue 'rows skipped c>=2 on all 4 rows");
+    assert(cont_defers == 4, "continue 'rows ran defer once per row (4 times)");
+
+    // 3. Labeled while + nested indexed for-in
+    let grid: [[i32; 3]; 2] = [[5, 6, 7], [8, 9, 10]];
+    let r_idx: i32 = 0;
+    let target_col: i32 = -1;
+    'search: while r_idx < 2 {
+        for col, val in grid[r_idx] {
+            if val == 9 {
+                target_col = col;
+                break 'search;
+            }
+        }
+        r_idx += 1;
+    }
+    assert(r_idx == 1 && target_col == 1, "break 'search from while + indexed for-in");
+    println("  [PASS] labeled break/continue & defer cleanup");
+}
+
+fn main() {
+    println("=== CADL 8.5.0 Phase 1 Ergonomics Test Suite ===");
+    test_fstrings();
+    test_inclusive_ranges();
+    test_indexed_loops();
+    test_fixed_arrays();
+    test_labeled_loops();
+    println("--------------------------------------------------------------");
+    println("ALL CADL 8.5.0 PHASE 1 TESTS PASSED!");
+}

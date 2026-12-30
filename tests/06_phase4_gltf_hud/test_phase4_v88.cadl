@@ -1,0 +1,52 @@
+// test_phase4_v88.cadl — CADL 8.8.0 Phase 4 glTF/GLB Loader, Node Animation & Anchored HUD Tests
+
+fn test_glb_and_animation() {
+    let m = gl_gltf_load("animated_crystal.glb");
+    assert(m > 0, "gl_gltf_load loaded animated_crystal.glb");
+    assert(gl_gltf_tris(m) == 8, "octahedron crystal has 8 triangles");
+    assert(gl_gltf_nodes(m) == 1, "crystal model has 1 node");
+    let dur = gl_gltf_anim_duration(m);
+    assert(abs_f32(dur - 2.0) < 0.001, "animation clip duration is 2.0s");
+
+    // Keyframe interpolation checks: Y = 0.0 at t=0, 0.25 at t=0.25, 1.0 at t=1.0, loops at t=3.0 -> 1.0
+    assert(abs_f32(gl_gltf_node_y(m, 0, 0.0) - 0.0) < 0.001, "node Y at t=0.0");
+    assert(abs_f32(gl_gltf_node_y(m, 0, 0.25) - 0.25) < 0.001, "node Y interpolated at t=0.25");
+    assert(abs_f32(gl_gltf_node_y(m, 0, 1.0) - 1.0) < 0.001, "node Y peak at t=1.0");
+    assert(abs_f32(gl_gltf_node_y(m, 0, 3.0) - 1.0) < 0.001, "node Y loops cleanly at t=3.0");
+
+    gl_gltf_draw(m, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0x44DDFF, 0);
+    gl_gltf_draw_anim(m, 0.75, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0x44DDFF, 0);
+    println("  [PASS] binary .glb loader & keyframe node animation");
+}
+
+fn test_gltf_base64() {
+    let m2 = gl_gltf_load("beacon.gltf");
+    assert(m2 > 0, "gl_gltf_load loaded base64 .gltf");
+    assert(gl_gltf_tris(m2) == 8, ".gltf triangle count matches");
+    assert(abs_f32(gl_gltf_anim_duration(m2) - 2.0) < 0.001, ".gltf animation duration matches");
+    assert(abs_f32(gl_gltf_node_y(m2, 0, 0.5) - 0.5) < 0.001, ".gltf node Y at t=0.5");
+    println("  [PASS] JSON .gltf + embedded base64 buffer loader");
+}
+
+fn test_anchored_hud_api() {
+    // 9-point anchors on headless 1280x720 reference
+    assert(gl_hud_anchor_x(0, 20.0) == 20.0 && gl_hud_anchor_y(0, 20.0) == 20.0, "top-left anchor");
+    assert(gl_hud_anchor_x(4, 0.0) == 640.0 && gl_hud_anchor_y(4, 0.0) == 360.0, "center anchor");
+    assert(gl_hud_anchor_x(8, -20.0) == 1260.0 && gl_hud_anchor_y(8, -20.0) == 700.0, "bottom-right anchor");
+
+    gl_hud_bar(0, 20.0, 20.0, 220.0, 22.0, 82.0, 100.0, 0x33DD66, 0x1D2733, "HP 82/100");
+    gl_hud_crosshair(8.0, 4.0, 2.0, 0xFFFFFF);
+    gl_hud_minimap_begin(2, -160.0, 20.0, 140.0, 30.0, 0.0, 0.0, 0.0);
+    gl_hud_minimap_blip(5.0, -5.0, 0x44DDFF, 6.0);
+    gl_hud_text_anchored(6, 20.0, -36.0, 2.0, 0xE6EEF8, "CADL 8.8.0 HUD");
+    println("  [PASS] anchored HUD widgets (bars, crosshair, minimap, text)");
+}
+
+fn main() {
+    println("=== CADL 8.8.0 Phase 4 glTF/GLB & Anchored HUD Test Suite ===");
+    test_glb_and_animation();
+    test_gltf_base64();
+    test_anchored_hud_api();
+    println("--------------------------------------------------------------");
+    println("ALL CADL 8.8.0 PHASE 4 TESTS PASSED!");
+}

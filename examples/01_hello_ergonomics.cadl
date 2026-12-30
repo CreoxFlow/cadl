@@ -1,0 +1,29 @@
+/// CADL v9.0.0 Language Ergonomics Showcase
+fn main() {
+    let pi: f64 = 3.14159265;
+    let id: i32 = 42;
+    println(f"CADL v9.0.0 | pi = {pi:.3f} | hex = 0x{id:04X}");
+
+    // Fixed-size stack array [T; N] + inclusive range 0..=N
+    let mut squares: [i32; 5] = [0; 5];
+    for i in 0..=4 {
+        squares[i] = (i + 1) * (i + 1);
+    }
+
+    // Indexed loop
+    for idx, val in squares {
+        println(f"  squares[{idx}] = {val}");
+    }
+
+    // Labeled loop exit
+    let mut found: i32 = -1;
+    'search: for r in 0..5 {
+        for c in 0..5 {
+            if r * 5 + c == 13 {
+                found = r * 10 + c;
+                break 'search;
+            }
+        }
+    }
+    println(f"Found target cell: {found}");
+}

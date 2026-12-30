@@ -1,0 +1,2 @@
+import math_mod
+fn main() { let x = math_mod.SECRET_SCALE; }

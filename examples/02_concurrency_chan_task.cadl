@@ -1,0 +1,26 @@
+/// CADL v9.0.0 Typed Channels (chan<T>) & Spawned Tasks (Task<T>)
+fn main() {
+    let ch: chan<i32> = chan<i32>(8);
+
+    let producer: Task<i32> = spawn {
+        let mut sent: i32 = 0;
+        for i in 1..=5 {
+            ch.send(i * 10);
+            sent = sent + 1;
+        }
+        ch.close();
+        return sent;
+    };
+
+    let mut total: i32 = 0;
+    while true {
+        match ch.recv() {
+            Some(v) => { total = total + v; },
+            None => { break; },
+        }
+    }
+
+    let count = producer.join();
+    println(f"Received {count} items, sum = {total}");
+    assert(total == 150, "expected sum 150");
+}

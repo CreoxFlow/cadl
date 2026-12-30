@@ -1,0 +1,35 @@
+// geom_mod.cadl — Geometry module demonstrating diamond imports & private symbol isolation
+
+from math_mod import Vec2, PI
+
+// Same private function name as math_mod.cadl — must not collide!
+fn internal_double(x: i32) -> i32 {
+    return x * 10;
+}
+
+pub trait Describable {
+    fn tag(self) -> str;
+}
+
+pub struct Box2D {
+    w: f32,
+    h: f32,
+}
+
+impl Describable for Box2D {
+    pub fn tag(self) -> str {
+        return "Box2D";
+    }
+}
+
+pub fn circle_area(r: f32) -> f32 {
+    return PI * r * r;
+}
+
+pub fn make_unit() -> Vec2 {
+    return Vec2 { x: 1.0, y: 0.0 };
+}
+
+pub fn geom_calc(n: i32) -> i32 {
+    return internal_double(n);
+}

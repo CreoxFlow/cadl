@@ -1,0 +1,2 @@
+import math_mod
+fn main() { math_mod.nope(); }

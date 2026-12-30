@@ -1,0 +1,91 @@
+/// A 3D entity with world position and bounding radius for frustum culling.
+struct WorldProp {
+    x: f32,
+    y: f32,
+    z: f32,
+    radius: f32,
+}
+
+/// Computes normalized elevation factor in [0, 1] for terrain shading.
+fn elevation_factor(h: f32, amp: f32) -> f32 {
+    return smoothstep(-amp, amp, h);
+}
+
+fn main() -> i32 {
+    // 1. Extended String Stdlib
+    assert(str_starts_with("cadl_engine.cadl", "cadl_"), "str_starts_with");
+    assert(!str_starts_with("cadl_engine.cadl", "game_"), "str_starts_with false");
+    assert(str_ends_with("cadl_engine.cadl", ".cadl"), "str_ends_with");
+    assert(str_index_of("hello world", "world") == 6, "str_index_of hit");
+    assert(str_index_of("hello world", "xyz") == -1, "str_index_of miss");
+    assert(str_eq(str_to_lower("CADL 8.4"), "cadl 8.4"), "str_to_lower");
+    assert(str_eq(str_to_upper("cadl 8.4"), "CADL 8.4"), "str_to_upper");
+    assert(str_eq(str_repeat("ab", 3), "ababab"), "str_repeat");
+    assert(str_eq(str_replace("a-b-c", "-", "::"), "a::b::c"), "str_replace");
+
+    let parts: vec<str> = str_split("alpha,beta,gamma", ",");
+    assert(str_eq(str_join(parts, " | "), "alpha | beta | gamma"), "str_join");
+
+    // 2. Path & Directory Stdlib
+    let joined: str = path_join("assets/models/", "/hero.obj");
+    assert(str_eq(joined, "assets/models/hero.obj"), "path_join");
+    assert(str_eq(path_basename(joined), "hero.obj"), "path_basename");
+    assert(str_eq(path_dirname(joined), "assets/models"), "path_dirname");
+    assert(str_eq(path_ext(joined), ".obj"), "path_ext");
+    assert(str_eq(path_ext("Makefile"), ""), "path_ext empty");
+
+    let tmp_dir: str = "cadl_v84_dir_probe";
+    assert(dir_create(tmp_dir), "dir_create");
+    assert(dir_exists(tmp_dir), "dir_exists");
+    let probe_file: str = path_join(tmp_dir, "hello.txt");
+    file_write(probe_file, "ok");
+    let entries: vec<str> = dir_list(tmp_dir);
+    assert(entries.len >= 1, "dir_list non-empty");
+    let mut saw_probe: bool = false;
+    for name in entries {
+        if str_eq(name, "hello.txt") {
+            saw_probe = true;
+        }
+    }
+    assert(saw_probe, "dir_list found hello.txt");
+    file_delete(probe_file);
+
+    // 3. Deterministic PRNG & Game Math
+    rand_seed(1337);
+    let r1: i32 = rand_range_i32(10, 20);
+    let f1: f32 = rand_range_f32(1.0, 5.0);
+    assert(r1 >= 10 && r1 <= 20, "rand_range_i32 bounds");
+    assert(f1 >= 1.0 && f1 <= 5.0, "rand_range_f32 bounds");
+    rand_seed(1337);
+    assert(rand_range_i32(10, 20) == r1, "rand_seed deterministic");
+
+    assert(clamp_f32(-5.0, 0.0, 10.0) == 0.0, "clamp low");
+    assert(clamp_f32(25.0, 0.0, 10.0) == 10.0, "clamp high");
+    assert(smoothstep(0.0, 10.0, 5.0) == 0.5, "smoothstep mid");
+    assert(remap(5.0, 0.0, 10.0, 100.0, 200.0) == 150.0, "remap");
+
+    // 4. 3D Engine Polish (camera basis, frustum culling, fog, sky, gizmos, terrain)
+    gl_camera(60.0, 0.0, 5.0, 10.0, 0.0, 5.0, 0.0);
+    assert(gl_cam_forward_z() < -0.99, "gl_cam_forward_z looking -Z");
+    let front: WorldProp = WorldProp { x: 0.0, y: 5.0, z: -5.0, radius: 1.0 };
+    let behind: WorldProp = WorldProp { x: 0.0, y: 5.0, z: 25.0, radius: 1.0 };
+    assert(gl_in_view(front.x, front.y, front.z, front.radius), "gl_in_view front visible");
+    assert(!gl_in_view(behind.x, behind.y, behind.z, behind.radius), "gl_in_view behind culled");
+
+    gl_fog(true, 0x88AACC, 20.0, 120.0);
+    gl_sky_gradient(0x1E3A8A, 0x93C5FD, 0x1E293B);
+    gl_wire_box(0.0, 1.0, 0.0, 2.0, 2.0, 2.0, 0x00FF88);
+    gl_wire_sphere(2.0, 1.0, 0.0, 1.0, 0xFFCC00);
+    gl_axes3d(0.0, 0.0, 0.0, 2.0);
+    gl_billboard(0.0, 3.0, -4.0, 1.5, 1.5, 0, 0xFFFFFF);
+
+    let h0: f32 = gl_terrain_height(12.5, -7.25, 0.08, 6.0);
+    let h1: f32 = gl_terrain_height(12.5, -7.25, 0.08, 6.0);
+    assert(h0 == h1, "gl_terrain_height deterministic");
+    assert(h0 >= -6.1 && h0 <= 6.1, "gl_terrain_height amplitude");
+    assert(elevation_factor(h0, 6.0) >= 0.0 && elevation_factor(h0, 6.0) <= 1.0, "elevation_factor");
+    gl_terrain_draw(0.0, 0.0, 64.0, 16, 0.08, 6.0, 0x2D5A27, 0xC2B280);
+
+    print("ALL CADL 8.4.0 STDLIB, TOOLING & 3D ENGINE POLISH TESTS PASSED!");
+    return 0;
+}

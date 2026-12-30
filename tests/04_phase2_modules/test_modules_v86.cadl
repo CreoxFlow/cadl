@@ -1,0 +1,53 @@
+// test_modules_v86.cadl — CADL 8.6.0 Phase 2 Multi-File Module Test Suite
+
+import math_mod
+import math_mod as m
+from geom_mod import circle_area, make_unit as unit_vec, geom_calc, Box2D, Describable
+
+fn describe_any(item: dyn Describable) -> str {
+    return item.tag();
+}
+
+fn main() {
+    println("=== CADL 8.6.0 Phase 2 Module & Visibility Test Suite ===");
+
+    // 1. Namespaced function & constant access
+    let doubled = math_mod.add_doubled(3, 4);
+    assert(doubled == 14, "math_mod.add_doubled(3, 4) == 14");
+    assert(math_mod.PI > 3.14 && math_mod.PI < 3.15, "math_mod.PI constant");
+    println("  [PASS] namespaced functions & constants (import mod)");
+
+    // 2. Namespaced struct, type annotation, methods, and alias (import mod as m)
+    let v: math_mod.Vec2 = math_mod.Vec2 { x: 3.0, y: 4.0 };
+    assert(v.len_sq() == 25.0, "math_mod.Vec2 method len_sq()");
+    let scaled: m.Vec2 = m.scale_vec(v, 2.0);
+    assert(scaled.x == 6.0 && scaled.y == 8.0, "aliased namespace m.scale_vec");
+    println("  [PASS] namespaced types, structs, methods & aliases");
+
+    // 3. Namespaced tagged enum + match
+    let sh: math_mod.Shape = math_mod.Shape::Circle(2.0);
+    let area: f32 = 0.0;
+    match sh {
+        math_mod.Shape::Circle(r) => { area = circle_area(r); }
+        math_mod.Shape::Square(s) => { area = s * s; }
+    }
+    assert(area > 12.5 && area < 12.6, "namespaced tagged enum match");
+    println("  [PASS] namespaced tagged enums & match");
+
+    // 4. Selective imports (from mod import a, b as c) + diamond type identity
+    let u = unit_vec();
+    let u3 = m.scale_vec(u, 3.0);
+    assert(u3.x == 3.0 && u3.y == 0.0, "diamond import Vec2 type identity across modules");
+    assert(geom_calc(5) == 50, "isolated private helpers with same name across modules");
+    println("  [PASS] selective imports, aliases, diamond types & private isolation");
+
+    // 5. Imported trait + dyn dispatch + first-class module function value
+    let b = Box2D { w: 4.0, h: 5.0 };
+    assert(describe_any(b) == "Box2D", "imported trait + dyn dispatch");
+    let fn_ref: fn(i32, i32) -> i32 = math_mod.add_doubled;
+    assert(fn_ref(10, 5) == 30, "first-class reference to namespaced module function");
+    println("  [PASS] imported traits (dyn) & first-class module fn values");
+
+    println("--------------------------------------------------------------");
+    println("ALL CADL 8.6.0 PHASE 2 MODULE TESTS PASSED!");
+}

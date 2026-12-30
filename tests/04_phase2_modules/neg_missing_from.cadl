@@ -1,0 +1,2 @@
+from math_mod import does_not_exist
+fn main() {}

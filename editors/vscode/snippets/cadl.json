@@ -1,0 +1,184 @@
+{
+  "Main Function": {
+    "prefix": "main",
+    "body": [
+      "fn main() {",
+      "\t$0",
+      "}"
+    ],
+    "description": "CADL entry point"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "/// ${1:Description}",
+      "fn ${2:name}(${3:x: i32}) -> ${4:i32} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define a function with doc comment"
+  },
+  "Public Function": {
+    "prefix": "pubfn",
+    "body": [
+      "/// ${1:Description}",
+      "pub fn ${2:name}(${3:x: i32}) -> ${4:i32} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Define an exported module function"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "pub struct ${1:Name} {",
+      "\t${2:x}: ${3:f32},",
+      "\t${4:y}: ${5:f32},",
+      "}"
+    ],
+    "description": "Define a struct"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "pub enum ${1:State} {",
+      "\t${2:Idle},",
+      "\t${3:Active},",
+      "}"
+    ],
+    "description": "Define an enum"
+  },
+  "Impl Block": {
+    "prefix": "impl",
+    "body": [
+      "impl ${1:Type} {",
+      "\tpub fn ${2:new}(${3}) -> ${1:Type} {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Implement methods for a type"
+  },
+  "Trait": {
+    "prefix": "trait",
+    "body": [
+      "pub trait ${1:Drawable} {",
+      "\tfn ${2:draw}(self) -> ${3:void};",
+      "}"
+    ],
+    "description": "Define a trait"
+  },
+  "Match Expression": {
+    "prefix": "match",
+    "body": [
+      "match ${1:val} {",
+      "\t${2:Option::Some(v)} => { $3 },",
+      "\t${4:Option::None} => { $0 },",
+      "}"
+    ],
+    "description": "Exhaustive match statement"
+  },
+  "For Inclusive Range": {
+    "prefix": "forr",
+    "body": [
+      "for ${1:i} in ${2:0}..=${3:10} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Loop over inclusive range 0..=N"
+  },
+  "Indexed For Loop": {
+    "prefix": "fori",
+    "body": [
+      "for ${1:i}, ${2:item} in ${3:items} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Loop with index and value"
+  },
+  "Labeled Loop": {
+    "prefix": "lfor",
+    "body": [
+      "'${1:outer}: for ${2:i} in 0..${3:10} {",
+      "\tfor ${4:j} in 0..${5:10} {",
+      "\t\tif ${6:cond} { break '${1:outer}; }",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Labeled nested loop with break 'label"
+  },
+  "Fixed Stack Array": {
+    "prefix": "arr",
+    "body": [
+      "let mut ${1:buf}: [${2:i32}; ${3:8}] = [${4:0}; ${3:8}];"
+    ],
+    "description": "Fixed-size stack array [T; N]"
+  },
+  "Formatted String": {
+    "prefix": "fstr",
+    "body": [
+      "f\"${1:val} = {${2:x}:${3:.2f}}\""
+    ],
+    "description": "Interpolated f-string with format specifier"
+  },
+  "Import Module": {
+    "prefix": "imp",
+    "body": [
+      "import ${1:mod_name}"
+    ],
+    "description": "Namespaced module import"
+  },
+  "Selective Import": {
+    "prefix": "from",
+    "body": [
+      "from ${1:mod_name} import ${2:item}"
+    ],
+    "description": "Selective module import"
+  },
+  "Typed Channel + Spawn": {
+    "prefix": "chan",
+    "body": [
+      "let ch: chan<${1:i32}> = chan<${1:i32}>(${2:16});",
+      "let worker: Task<${1:i32}> = spawn {",
+      "\tch.send(${3:42});",
+      "\treturn ${3:42};",
+      "};",
+      "let res = worker.join();"
+    ],
+    "description": "Typed chan<T> and spawn Task<T> worker"
+  },
+  "3D OpenGL + PBR + HUD Starter": {
+    "prefix": "gl3d",
+    "body": [
+      "fn main() {",
+      "\tif !gl_open(\"${1:CADL 3D App}\", 1280, 720) { return; }",
+      "\tlet pbr = gl_pbr_init();",
+      "\tgl_post_enable(0.85, 0.35, 0.25);",
+      "\tlet mut t: f32 = 0.0;",
+      "\twhile gl_poll() {",
+      "\t\tlet dt = gl_dt();",
+      "\t\tt = t + dt;",
+      "\t\tgl_begin(0.06, 0.08, 0.14);",
+      "\t\tgl_camera(70.0, 0.0, 3.0, 8.0, 0.0, 1.0, 0.0);",
+      "\t\tgl_pbr_use(pbr, 0.0, 3.0, 8.0, 0.5, 1.0, 0.4);",
+      "\t\tgl_cube(0.0, 1.0, 0.0, 1.5, 1.5, 1.5, 0.0, t, 0.0, 0x38BDF8);",
+      "\t\tgl_hud_begin();",
+      "\t\tgl_hud_text_anchored(0, 16.0, 16.0, \"CADL 3D\", 2.0, 0xF8FAFC);",
+      "\t\tgl_hud_crosshair(10.0, 4.0, 2.0, 0xFFFFFF);",
+      "\t\tgl_hud_end();",
+      "\t\tgl_end();",
+      "\t}",
+      "}"
+    ],
+    "description": "Hardware-accelerated 3D PBR + HUD game loop"
+  },
+  "Load & Animate glTF/GLB Model": {
+    "prefix": "gltf",
+    "body": [
+      "let model = gl_gltf_load(\"${1:model.glb}\");",
+      "gl_gltf_draw_anim(model, ${2:t}, ${3:0.0}, ${4:0.0}, ${5:0.0}, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0xFFFFFF);"
+    ],
+    "description": "Load and draw an animated .gltf/.glb model"
+  }
+}

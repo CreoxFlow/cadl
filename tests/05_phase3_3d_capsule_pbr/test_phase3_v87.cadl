@@ -1,0 +1,85 @@
+// test_phase3_v87.cadl — CADL 8.7.0 Phase 3 Headless Physics & 3D API Test Suite
+
+fn test_terrain_and_jump() {
+    gl_char_clear_colliders();
+    gl_char_set_terrain(true, 0.06, 2.0);
+    let ground_y = gl_terrain_height(0.0, 0.0, 0.06, 2.0);
+    let player = gl_char_create(0.0, ground_y + 3.0, 0.0, 0.4, 1.8);
+    assert(!gl_char_grounded(player), "starts in mid-air");
+
+    // Simulate falling until grounded
+    for step in 0..80 {
+        gl_char_move(player, 0.0, 0.0, 0.016);
+    }
+    assert(gl_char_grounded(player), "lands on procedural terrain");
+    let dy = abs_f32(gl_char_y(player) - ground_y);
+    assert(dy < 0.01, "feet snap to exact terrain height");
+
+    // Jump when grounded, cannot double-jump in mid-air
+    let jumped = gl_char_jump(player, 9.0);
+    assert(jumped, "jump succeeds when grounded");
+    let double_jump = gl_char_jump(player, 9.0);
+    assert(!double_jump, "cannot jump while airborne");
+
+    gl_char_move(player, 0.0, 0.0, 0.016);
+    assert(gl_char_y(player) > ground_y + 0.05, "capsule rises after jump");
+    println("  [PASS] capsule gravity, terrain landing & jump");
+}
+
+fn test_aabb_sliding_and_stepup() {
+    gl_char_clear_colliders();
+    gl_char_set_terrain(false, 0.05, 0.0);
+
+    // Floor slab at y = [-1.0, 0.0]
+    gl_char_add_aabb(-20.0, -1.0, -20.0, 20.0, 0.0, 20.0);
+    // Tall wall at x in [2.0, 3.0], z in [-5.0, 5.0]
+    gl_char_add_aabb(2.0, 0.0, -5.0, 3.0, 4.0, 5.0);
+    // Low step at x in [-4.0, -2.0], y in [0.0, 0.35], z in [-2.0, 2.0]
+    gl_char_add_aabb(-4.0, 0.0, -2.0, -2.0, 0.35, 2.0);
+
+    let p = gl_char_create(0.0, 0.05, 0.0, 0.4, 1.8);
+    // Settle on floor
+    for i in 0..10 {
+        gl_char_move(p, 0.0, 0.0, 0.016);
+    }
+    assert(gl_char_grounded(p), "settled on floor AABB");
+
+    // Walk diagonally (+x into wall, +z along wall) -> should slide along z while blocked at x <= 1.605
+    for i in 0..60 {
+        gl_char_move(p, 4.0, 3.0, 0.016);
+    }
+    assert(gl_char_x(p) <= 1.62 && gl_char_x(p) >= 1.55, "capsule stops at wall face (2.0 - radius 0.4)");
+    assert(gl_char_z(p) > 2.0, "capsule slides freely along wall in +Z");
+
+    // Test smooth step-up onto 0.35m ledge
+    gl_char_set_pos(p, -1.0, 0.0, 0.0);
+    gl_char_move(p, 0.0, 0.0, 0.016);
+    for i in 0..45 {
+        gl_char_move(p, -3.5, 0.0, 0.016);
+    }
+    assert(gl_char_x(p) < -2.1, "walked onto low step");
+    assert(abs_f32(gl_char_y(p) - 0.35) < 0.02, "stepped smoothly onto 0.35m ledge");
+    println("  [PASS] capsule AABB wall sliding & 0.35m step-up");
+}
+
+fn test_pbr_maps_and_post_api() {
+    let norm_tex = gl_tex_gen_brick_normal(64);
+    let rough_tex = gl_tex_gen_noise_roughness(64, 0.2, 0.85);
+    assert(norm_tex > 0 && rough_tex > 0, "procedural normal & roughness map handles");
+    gl_tex_bind_normal(norm_tex);
+    gl_tex_bind_roughness(rough_tex);
+    gl_tex_bind_normal(0);
+    gl_tex_bind_roughness(0);
+    gl_post_enable(0.55, 0.72, 0.32);
+    gl_post_disable();
+    println("  [PASS] PBR normal/roughness map & FBO bloom/vignette APIs");
+}
+
+fn main() {
+    println("=== CADL 8.7.0 Phase 3 3D Controller & Shader Test Suite ===");
+    test_terrain_and_jump();
+    test_aabb_sliding_and_stepup();
+    test_pbr_maps_and_post_api();
+    println("--------------------------------------------------------------");
+    println("ALL CADL 8.7.0 PHASE 3 TESTS PASSED!");
+}

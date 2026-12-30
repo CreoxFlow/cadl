@@ -1,0 +1,129 @@
+// demo_gltf_hud_v88.cadl — CADL 8.8.0 Phase 4 Live 3D glTF/GLB + Anchored HUD Demo
+// Controls: WASD = Move | Space = Jump | Shift = Sprint (drains stamina) | Mouse = Look | TAB = Cursor | ESC = Quit
+
+fn main() {
+    gl_open("CADL 8.8.0 — Animated .glb Models + Anchored HUD + Capsule Controller", 1280, 720);
+    gl_mouse_lock(true);
+
+    let pbr = gl_pbr_init();
+    gl_fog(true, 0x142034, 24.0, 76.0);
+    gl_post_enable(0.50, 0.74, 0.28);
+
+    // Load animated .glb model (zero external dependencies)
+    let crystal = gl_gltf_load("animated_crystal.glb");
+    let brick_norm = gl_tex_gen_brick_normal(128);
+    let stone_rough = gl_tex_gen_noise_roughness(128, 0.22, 0.85);
+
+    let t_scale: f32 = 0.05;
+    let t_amp: f32 = 2.0;
+    gl_char_clear_colliders();
+    gl_char_set_terrain(true, t_scale, t_amp);
+
+    // 4 crystal shrines around the arena
+    let cx: [f32; 4] = [-7.0, 7.0, -7.0, 7.0];
+    let cz: [f32; 4] = [-7.0, -7.0, 7.0, 7.0];
+    let ccol: [i32; 4] = [0x44EEFF, 0xFF7744, 0x66FF88, 0xDD66FF];
+    for i in 0..4 {
+        let by = gl_terrain_height(cx[i], cz[i], t_scale, t_amp) - 0.5;
+        gl_char_add_aabb(cx[i] - 0.8, by, cz[i] - 0.8, cx[i] + 0.8, by + 1.6, cz[i] + 0.8);
+    }
+
+    let spawn_y = gl_terrain_height(0.0, 4.0, t_scale, t_amp) + 1.5;
+    let player = gl_char_create(0.0, spawn_y, 4.0, 0.42, 1.8);
+    let yaw: f32 = 0.0;
+    let pitch: f32 = -5.0;
+    let t: f32 = 0.0;
+    let hp: f32 = 88.0;
+    let stamina: f32 = 100.0;
+
+    while gl_running() {
+        let dt: f32 = 0.016;
+        t += dt;
+
+        if gl_mouse_locked() {
+            yaw += gl_mouse_dx() * 0.16;
+            pitch = clamp_f32(pitch - gl_mouse_dy() * 0.16, -80.0, 80.0);
+        }
+
+        let rad = yaw * 0.01745329;
+        let fwd_x = sin(rad);
+        let fwd_z = -cos(rad);
+        let right_x = cos(rad);
+        let right_z = sin(rad);
+
+        let sprinting = key_shift() && stamina > 5.0;
+        let speed: f32 = 6.5;
+        if sprinting {
+            speed = 11.0;
+            stamina = max_f32(0.0, stamina - 32.0 * dt);
+        } else {
+            stamina = min_f32(100.0, stamina + 20.0 * dt);
+        }
+
+        let vx: f32 = 0.0;
+        let vz: f32 = 0.0;
+        if key_w() { vx += fwd_x * speed; vz += fwd_z * speed; }
+        if key_s() { vx -= fwd_x * speed; vz -= fwd_z * speed; }
+        if key_d() { vx += right_x * speed; vz += right_z * speed; }
+        if key_a() { vx -= right_x * speed; vz -= right_z * speed; }
+        if key_space() { gl_char_jump(player, 9.2); }
+
+        gl_char_move(player, vx, vz, dt);
+        let cam_x = gl_char_x(player);
+        let cam_y = gl_char_y(player) + 1.55;
+        let cam_z = gl_char_z(player);
+
+        let p_rad = pitch * 0.01745329;
+        let cp = cos(p_rad);
+        let look_x = cam_x + sin(rad) * cp;
+        let look_y = cam_y + sin(p_rad);
+        let look_z = cam_z - cos(rad) * cp;
+
+        // Dynamic point lights synchronized to the animated .glb crystal heights!
+        for i in 0..4 {
+            let base_y = gl_terrain_height(cx[i], cz[i], t_scale, t_amp);
+            let anim_y = gl_gltf_node_y(crystal, 0, t + to_f32(i) * 0.5);
+            gl_point_light(i, cx[i], base_y + 2.4 + anim_y, cz[i], ccol[i], 2.2, 16.0);
+        }
+
+        gl_begin(0.05, 0.08, 0.14);
+        gl_camera(70.0, cam_x, cam_y, cam_z, look_x, look_y, look_z);
+        gl_sky_gradient(0x0A1328, 0x22385A, 0x0E1622);
+
+        gl_pbr_use(pbr, cam_x, cam_y, cam_z, 0.45, 0.85, 0.35);
+        gl_pbr_material(pbr, 0.12, 0.72, 1.0, 0.55);
+        gl_terrain_draw(0.0, 0.0, 80.0, 64, t_scale, t_amp, 0x223A2E, 0x5E6F64);
+
+        // Stone pedestals with brick normal + roughness maps
+        gl_pbr_material(pbr, 0.22, 0.42, 1.0, 0.65);
+        gl_tex_bind_normal(brick_norm);
+        gl_tex_bind_roughness(stone_rough);
+        for i in 0..4 {
+            let base_y = gl_terrain_height(cx[i], cz[i], t_scale, t_amp);
+            gl_cube(cx[i], base_y + 0.55, cz[i], 1.6, 1.6, 1.6, 0.0, 0.0, 0.0, 0x9AA4B2);
+        }
+        gl_tex_bind_normal(0);
+        gl_tex_bind_roughness(0);
+
+        // Animated .glb crystals floating & spinning above each pedestal!
+        gl_pbr_material(pbr, 0.65, 0.18, 1.0, 0.20);
+        for i in 0..4 {
+            let base_y = gl_terrain_height(cx[i], cz[i], t_scale, t_amp);
+            gl_gltf_draw_anim(crystal, t + to_f32(i) * 0.5, cx[i], base_y + 2.4, cz[i], 0.85, 0.0, 0.0, 0.0, ccol[i], 0);
+        }
+
+        // Anchored 2D HUD overlay
+        gl_hud_begin();
+        gl_hud_bar(0, 20.0, 20.0, 230.0, 22.0, hp, 100.0, 0x2ECC71, 0x1A2430, f"HP {to_i32(hp)}/100");
+        gl_hud_bar(0, 20.0, 50.0, 230.0, 18.0, stamina, 100.0, 0x38BDF8, 0x1A2430, f"STAMINA {to_i32(stamina)}");
+        gl_hud_crosshair(8.0, 4.0, 2.0, 0xE2F1FF);
+        gl_hud_minimap_begin(2, -160.0, 20.0, 140.0, 24.0, cam_x, cam_z, yaw);
+        for i in 0..4 {
+            gl_hud_minimap_blip(cx[i], cz[i], ccol[i], 7.0);
+        }
+        gl_hud_text_anchored(6, 20.0, -36.0, 2.0, 0xDCE8F8, f"POS ({cam_x:.1f}, {cam_y:.1f}, {cam_z:.1f})  |  SHIFT: SPRINT  SPACE: JUMP");
+        gl_hud_end();
+
+        gl_end();
+    }
+}

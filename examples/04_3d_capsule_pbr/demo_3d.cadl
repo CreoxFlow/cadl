@@ -1,0 +1,111 @@
+// demo_3d_v87.cadl — CADL 8.7.1 Phase 3 Live 3D Showcase
+// Controls: WASD = Move | Space = Jump | Mouse = Look | TAB = Lock/Unlock Cursor | ESC = Quit
+
+fn main() {
+    gl_open("CADL 8.7.1 — Capsule Controller + PBR Normal/Roughness + Bloom/Vignette", 1280, 720);
+    gl_mouse_lock(true);
+
+    let pbr = gl_pbr_init();
+    gl_fog(true, 0x162238, 22.0, 72.0);
+    gl_post_enable(0.55, 0.74, 0.32);
+
+    // Procedural PBR surface maps (zero external image files needed!)
+    let brick_norm = gl_tex_gen_brick_normal(128);
+    let stone_rough = gl_tex_gen_noise_roughness(128, 0.20, 0.88);
+
+    // Terrain + capsule character controller setup
+    let t_scale: f32 = 0.055;
+    let t_amp: f32 = 2.4;
+    gl_char_clear_colliders();
+    gl_char_set_terrain(true, t_scale, t_amp);
+
+    // Add 4 stone pillars + a 3-step staircase to test AABB sliding & step-up
+    let px: [f32; 4] = [-5.0, 5.0, -5.0, 5.0];
+    let pz: [f32; 4] = [-5.0, -5.0, 5.0, 5.0];
+    for i in 0..4 {
+        let base_y = gl_terrain_height(px[i], pz[i], t_scale, t_amp) - 1.0;
+        gl_char_add_aabb(px[i] - 0.9, base_y, pz[i] - 0.9, px[i] + 0.9, base_y + 5.0, pz[i] + 0.9);
+    }
+    let stair_y = gl_terrain_height(0.0, -8.0, t_scale, t_amp);
+    gl_char_add_aabb(-2.0, stair_y - 1.0, -9.0, 2.0, stair_y + 0.35, -7.0);
+    gl_char_add_aabb(-2.0, stair_y - 1.0, -11.0, 2.0, stair_y + 0.70, -9.0);
+    gl_char_add_aabb(-2.0, stair_y - 1.0, -13.0, 2.0, stair_y + 1.05, -11.0);
+
+    let spawn_y = gl_terrain_height(0.0, 0.0, t_scale, t_amp) + 1.5;
+    let player = gl_char_create(0.0, spawn_y, 0.0, 0.42, 1.8);
+    let yaw: f32 = 0.0;
+    let pitch: f32 = -6.0;
+    let t: f32 = 0.0;
+
+    while gl_running() {
+        let dt: f32 = 0.016;
+        t += dt;
+
+        // Mouse look
+        if gl_mouse_locked() {
+            yaw += gl_mouse_dx() * 0.16;
+            pitch = clamp_f32(pitch - gl_mouse_dy() * 0.16, -80.0, 80.0);
+        }
+
+        // Camera-relative WASD velocity
+        let rad = yaw * 0.01745329;
+        let fwd_x = sin(rad);
+        let fwd_z = -cos(rad);
+        let right_x = cos(rad);
+        let right_z = sin(rad);
+        let speed: f32 = 7.0;
+        let vx: f32 = 0.0;
+        let vz: f32 = 0.0;
+        if key_w() { vx += fwd_x * speed; vz += fwd_z * speed; }
+        if key_s() { vx -= fwd_x * speed; vz -= fwd_z * speed; }
+        if key_d() { vx += right_x * speed; vz += right_z * speed; }
+        if key_a() { vx -= right_x * speed; vz -= right_z * speed; }
+        if key_space() { gl_char_jump(player, 9.5); }
+
+        gl_char_move(player, vx, vz, dt);
+        let cam_x = gl_char_x(player);
+        let cam_y = gl_char_y(player) + 1.55;
+        let cam_z = gl_char_z(player);
+
+        // Orbiting glowing crystal point lights (triggering FBO bloom!)
+        let orb_x = cos(t * 0.9) * 6.5;
+        let orb_z = sin(t * 0.9) * 6.5;
+        let orb_y = gl_terrain_height(orb_x, orb_z, t_scale, t_amp) + 2.2;
+        gl_point_light(0, orb_x, orb_y, orb_z, 0xFF8833, 2.6, 18.0);
+        gl_point_light(1, -orb_x, orb_y + 0.5, -orb_z, 0x33CCFF, 2.6, 18.0);
+
+        gl_begin(0.06, 0.09, 0.16);
+        let p_rad = pitch * 0.01745329;
+        let cp = cos(p_rad);
+        let look_x = cam_x + sin(rad) * cp;
+        let look_y = cam_y + sin(p_rad);
+        let look_z = cam_z - cos(rad) * cp;
+        gl_camera(70.0, cam_x, cam_y, cam_z, look_x, look_y, look_z);
+        gl_sky_gradient(0x0B152B, 0x263D5E, 0x101824);
+
+        gl_pbr_use(pbr, cam_x, cam_y, cam_z, 0.5, 0.85, 0.35);
+        gl_pbr_material(pbr, 0.10, 0.72, 1.0, 0.55);
+        gl_terrain_draw(0.0, 0.0, 80.0, 64, t_scale, t_amp, 0x254032, 0x6C7A68);
+
+        // Brick normal-mapped + roughness-mapped pillars
+        gl_pbr_material(pbr, 0.20, 0.45, 1.0, 0.65);
+        gl_tex_bind_normal(brick_norm);
+        gl_tex_bind_roughness(stone_rough);
+        for i in 0..4 {
+            let by = gl_terrain_height(px[i], pz[i], t_scale, t_amp) + 1.5;
+            gl_cube(px[i], by, pz[i], 1.8, 5.0, 1.8, 0.0, 0.0, 0.0, 0xB89F88);
+        }
+        // Step-up stone stairs
+        gl_cube(0.0, stair_y - 0.325, -8.0, 4.0, 1.35, 2.0, 0.0, 0.0, 0.0, 0x8F9BA8);
+        gl_cube(0.0, stair_y - 0.15, -10.0, 4.0, 1.70, 2.0, 0.0, 0.0, 0.0, 0x8F9BA8);
+        gl_cube(0.0, stair_y + 0.025, -12.0, 4.0, 2.05, 2.0, 0.0, 0.0, 0.0, 0x8F9BA8);
+        gl_tex_bind_normal(0);
+        gl_tex_bind_roughness(0);
+
+        // Glowing emissive orbs (unlit bright spheres that bloom cleanly!)
+        gl_shader_use(0);
+        gl_sphere(orb_x, orb_y, orb_z, 0.35, 0xFFD088);
+        gl_sphere(-orb_x, orb_y + 0.5, -orb_z, 0.35, 0x88EEFF);
+        gl_end();
+    }
+}

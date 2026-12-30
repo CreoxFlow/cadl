@@ -1,0 +1,35 @@
+// math_mod.cadl — Math module testing pub exports and private helpers
+
+pub const PI: f32 = 3.14159;
+const SECRET_SCALE: i32 = 99;
+
+pub type Scalar = f32;
+
+pub struct Vec2 {
+    x: Scalar,
+    y: Scalar,
+}
+
+impl Vec2 {
+    pub fn len_sq(self) -> Scalar {
+        return self.x * self.x + self.y * self.y;
+    }
+}
+
+pub enum Shape {
+    Circle(f32),
+    Square(f32),
+}
+
+// Private helper — only callable inside math_mod
+fn internal_double(x: i32) -> i32 {
+    return x * 2;
+}
+
+pub fn add_doubled(a: i32, b: i32) -> i32 {
+    return internal_double(a + b);
+}
+
+pub fn scale_vec(v: Vec2, s: Scalar) -> Vec2 {
+    return Vec2 { x: v.x * s, y: v.y * s };
+}

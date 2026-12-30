@@ -1,0 +1,10 @@
+/// CADL v9.0.0 Namespaced & Selective Module Imports
+import math_mod as m
+from math_mod import PI, add_doubled
+
+fn main() {
+    let v = m.Vec2 { x: 3.0, y: 4.0 };
+    let scaled = m.scale_vec(v, 2.0);
+    let doubled = add_doubled(15, 27);
+    println(f"add_doubled(15, 27) = {doubled} | scaled = ({scaled.x:.1f}, {scaled.y:.1f}) | PI = {PI:.4f}");
+}

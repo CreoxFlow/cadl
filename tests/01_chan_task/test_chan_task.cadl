@@ -1,0 +1,104 @@
+// CADL 8.3.0 Test Suite: Typed chan<T> Channels & Typed Task<T> Handles
+
+struct Packet {
+    id: i32,
+    payload: i32,
+}
+
+interface Job {
+    fn run(self) -> i32;
+}
+
+struct SquareJob { n: i32 }
+struct AddJob { a: i32, b: i32 }
+
+impl Job for SquareJob {
+    fn run(self) -> i32 { return self.n * self.n; }
+}
+
+impl Job for AddJob {
+    fn run(self) -> i32 { return self.a + self.b; }
+}
+
+fn heavy_square(n: i32) -> i32 {
+    return n * n;
+}
+
+fn main() -> i32 {
+    // 1. Typed Task<i32> with .join() and .await()
+    let base = 10;
+    let t1 = spawn {
+        return heavy_square(base) + 5;
+    };
+    let r1 = t1.join();
+    assert(r1 == 105, "Task<i32>.join()");
+    assert(t1.is_done(), "Task.is_done() after join");
+
+    // 2. Typed Task<Packet> returning a struct with .await()
+    let t2: Task<Packet> = spawn {
+        return Packet { id: 7, payload: 42 };
+    };
+    let p2 = t2.await();
+    assert(p2.id == 7 && p2.payload == 42, "Task<Packet>.await()");
+
+    // 3. Fan-out / fan-in with vec<Task<i32>>
+    let mut tasks = vec<Task<i32>>();
+    for i in 1..9 {
+        let val = i;
+        tasks.push(spawn {
+            return val * val;
+        });
+    }
+    let mut sq_sum = 0;
+    for t in tasks {
+        sq_sum += t.join();
+    }
+    // 1 + 4 + 9 + 16 + 25 + 36 + 49 + 64 = 204
+    assert(sq_sum == 204, "vec<Task<i32>> fan-out/fan-in");
+
+    // 4. Bounded chan<Packet>(4) with backpressure + for-in drain
+    let ch = chan<Packet>(4);
+    assert(ch.len() == 0 && !ch.is_closed(), "chan initial state");
+    assert(ch.try_recv().is_none(), "chan.try_recv() on empty");
+
+    let producer = spawn {
+        for i in 1..21 {
+            let ok = ch.send(Packet { id: i, payload: i * 10 });
+            assert(ok, "chan.send() returned true");
+        }
+        ch.close();
+    };
+
+    let mut count = 0;
+    let mut payload_sum = 0;
+    for pkt in ch {
+        count += 1;
+        payload_sum += pkt.payload;
+    }
+    producer.join();
+    // 10 * (20 * 21 / 2) = 2100
+    assert(count == 20 && payload_sum == 2100, "chan<Packet> for-in drain");
+    assert(ch.is_closed(), "chan.is_closed() after close");
+    assert(!ch.send(Packet { id: 99, payload: 0 }), "send on closed chan returns false");
+
+    // 5. Polymorphic chan<dyn Job> worker pipeline!
+    let jobs = chan<dyn Job>(8);
+    jobs.send(SquareJob { n: 5 });
+    jobs.send(AddJob { a: 10, b: 7 });
+    jobs.send(SquareJob { n: 3 });
+    assert(jobs.len() == 3, "chan<dyn Job>.len() == 3");
+    jobs.close();
+
+    let worker = spawn {
+        let mut acc = 0;
+        for j in jobs {
+            acc += j.run();
+        }
+        return acc;
+    };
+    // 25 + 17 + 9 = 51
+    assert(worker.await() == 51, "chan<dyn Job> + Task<i32> worker");
+
+    println("ALL CADL 8.3.0 TYPED CHAN & TASK CONCURRENCY TESTS PASSED!");
+    return 0;
+}

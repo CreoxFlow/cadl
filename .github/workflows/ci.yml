@@ -1,0 +1,57 @@
+name: CADL CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-ubuntu:
+    name: Ubuntu (GCC + ASan/UBSan/LSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check compiler toolchain
+        run: python3 bin/cadlc.py doctor
+      - name: Run unified regression suite (Release, Debug, Sanitize, LSP)
+        run: python3 tests/run_all.py --cadlc bin/cadlc.py --release --debug --sanitize
+      - name: Run CLI examples
+        run: |
+          python3 bin/cadlc.py run examples/01_hello_ergonomics.cadl --no-cache
+          python3 bin/cadlc.py run examples/02_concurrency_chan_task.cadl --no-cache
+          python3 bin/cadlc.py run examples/03_modules/main.cadl --no-cache
+      - name: Verify VS Code extension syntax & install.sh
+        run: |
+          node --check editors/vscode/out/extension.js
+          bash -n install.sh
+      - name: Upload VS Code extension (.vsix)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadl-language-vsix
+          path: editors/vscode/cadl-language-9.0.0.vsix
+
+  test-windows:
+    name: Windows (MinGW-w64 GCC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check compiler toolchain
+        run: python bin/cadlc.py doctor
+      - name: Run unified regression suite (Release, Debug, 3D Builds, LSP)
+        run: python tests/run_all.py --cadlc bin/cadlc.py --release --debug
+      - name: Run CLI examples
+        run: |
+          python bin/cadlc.py run examples/01_hello_ergonomics.cadl --no-cache
+          python bin/cadlc.py run examples/02_concurrency_chan_task.cadl --no-cache
+          python bin/cadlc.py run examples/03_modules/main.cadl --no-cache

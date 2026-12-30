@@ -1,0 +1,20 @@
+# Build & compiler cache artifacts
+target/
+.cadl_cache/
+*.exe
+*.out
+*.o
+*.obj
+*.pdb
+*.ilk
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode-test/
+*.log

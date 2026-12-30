@@ -1,0 +1,2 @@
+from math_mod import internal_double
+fn main() { let x = internal_double(5); }
