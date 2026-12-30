@@ -11,30 +11,32 @@
   </p>
 </div>
 
-CADL compiles clean, modern syntax directly to standalone native executables with zero runtime dependencies, a built-in LSP server, a VS Code extension, and a hardware-accelerated 3D OpenGL + PBR + glTF engine.
+## 1-Line Install (CLI + VS Code Extension)
+
+### Windows (PowerShell)
+Installs `cadlc`, adds it to `PATH`, auto-installs Python/MinGW-w64 via `winget` if missing, and installs the VS Code extension automatically:
+```powershell
+irm https://raw.githubusercontent.com/CreoxFlow/cadl/main/install.ps1 | iex
+```
+
+### Linux / macOS
+```bash
+curl -fsSL https://raw.githubusercontent.com/CreoxFlow/cadl/main/install.sh | bash
+```
+
+### Start Coding in 10 Seconds
+```bash
+cadlc init hello_cadl
+cd hello_cadl
+cadlc run
+```
 
 ## Highlights
 - **Modern Ergonomics**: `f"..."` format specifiers (`{pi:.2f}`, `{id:04X}`), inclusive ranges (`0..=N`), indexed loops (`for i, v in list`), fixed-size stack arrays (`[T; N]`), labeled `break`/`continue`, `Option<T>`/`Result<T, E>` with `?`, `match`, generics, traits, and deterministic `defer`.
 - **Module System**: Namespaced imports (`import math_mod as m`), selective imports (`from math_mod import add, PI`), `pub` visibility enforcement, and automatic diamond-import deduplication.
 - **Typed Concurrency**: Bounded thread-safe `chan<T>` channels and `spawn` returning typed `Task<T>` handles.
 - **Built-in 3D Game Engine**: Hardware OpenGL 3D rendering, Cook-Torrance PBR with normal/roughness maps and FBO bloom/vignette, a 3D capsule character controller with AABB wall sliding & terrain collision, a zero-dependency `.gltf`/`.glb` model loader with keyframe node animation, and 9-point anchored HUD widgets.
-- **Complete Tooling**: `cadlc` CLI (`run`, `build`, `check`, `test`, `fmt`, `doc`, `bench`, `watch`, `doctor`, `lsp`) plus a zero-dependency VS Code `.vsix` extension.
-
-## Quick Start
-
-### Windows (PowerShell)
-Requires Python 3.10+ and MinGW-w64 `gcc` on `PATH`.
-```powershell
-.\install.ps1
-cadlc run examples\01_hello_ergonomics.cadl
-```
-
-### Linux / macOS
-Requires Python 3.10+ and `gcc` or `clang`.
-```bash
-./install.sh
-cadlc run examples/01_hello_ergonomics.cadl
-```
+- **Complete Tooling**: `cadlc` CLI (`run`, `build`, `check`, `test`, `fmt`, `doc`, `bench`, `watch`, `doctor`, `lsp`) plus a zero-dependency VS Code `.vsix` extension with hover docs, diagnostics, go-to-definition, and snippets.
 
 ## Example
 ```cadl
@@ -50,17 +52,15 @@ fn main() {
     };
 
     let total = worker.join();
-    println(f"Total = {total} | clamped = {m.clamp_i32(total, 0, 50)}");
+    println(f"Total = {total} | doubled = {m.add_doubled(total, 5)}");
 }
 ```
 
 ## Running the Unified Test Suite
 ```bash
-# Windows / macOS / Linux (Release + Debug + Negative + 3D Builds + LSP)
+git clone https://github.com/CreoxFlow/cadl.git
+cd cadl
 python3 tests/run_all.py --release --debug
-
-# Linux / macOS with ASan + UBSan + LSan
-python3 tests/run_all.py --release --debug --sanitize
 ```
 
 ## Repository Layout
@@ -70,8 +70,8 @@ docs/                 # Language tour, 3D engine API, and CLI/tooling docs
 editors/vscode/       # VS Code extension source + cadl-language-9.0.0.vsix
 examples/             # Ergonomics, concurrency, modules, and live 3D demos
 tests/                # Unified regression suite + cross-platform run_all.py
-install.ps1           # Windows PowerShell installer
-install.sh            # Linux/macOS Bash installer
+install.ps1           # Windows 1-line & local installer
+install.sh            # Linux/macOS 1-line & local installer
 ```
 
 ## Documentation
