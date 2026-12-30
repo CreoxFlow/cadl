@@ -43,19 +43,19 @@ fn main() {
         // 1. Animated skinned skeletal GLB in center
         let arm_y = gl_terrain_height(0.0, 0.0, t_scale, t_amp);
         let arm_col = 0xF59E0B;
-        if selected == 3 { arm_col = 0x38BDF8; }
+        if selected == 3 { arm_col = 0xF54927; }
         gl_gltf_draw_anim(arm, anim_t, 0.0, arm_y, 0.0, 1.25, 0.0, spin_deg, 0.0, arm_col, 0);
 
         // 2. Pickable sphere on left
         let sph_y = gl_terrain_height(-3.0, 0.0, t_scale, t_amp) + 0.85;
         let sph_col = 0xEF4444;
-        if selected == 1 { sph_col = 0x22C55E; }
+        if selected == 1 { sph_col = 0xF54927; }
         gl_sphere(-3.0, sph_y, 0.0, 0.85, sph_col);
 
         // 3. Pickable crate (AABB) on right
         let box_y = gl_terrain_height(3.0, 0.0, t_scale, t_amp) + 0.85;
         let box_col = 0x8B5CF6;
-        if selected == 2 { box_col = 0x22C55E; }
+        if selected == 2 { box_col = 0xF54927; }
         gl_cube(3.0, box_y, 0.0, 1.6, 1.6, 1.6, 0.0, 0.0, 0.0, box_col);
 
         // Terrain click marker

@@ -42,6 +42,7 @@ if [ "$INSTALLED_STANDALONE" -eq 0 ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/bin/cadlc.py" ]; then
     cp "$SCRIPT_DIR/bin/cadlc.py" "$BIN_DIR/cadlc.py"
+    [ -d "$SCRIPT_DIR/compiler" ] && cp -r "$SCRIPT_DIR/compiler" "$CADL_HOME/compiler"
   elif [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/cadlc.py" ]; then
     cp "$SCRIPT_DIR/cadlc.py" "$BIN_DIR/cadlc.py"
   else

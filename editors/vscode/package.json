@@ -1,8 +1,8 @@
 {
   "name": "cadl-language",
   "displayName": "CADL Language Support",
-  "description": "Syntax highlighting, snippets, and full LSP support (diagnostics, ownership hints, hover docs, go-to-definition, completion, formatting) for CADL v10.",
-  "version": "10.0.0",
+  "description": "One-click Run, Build, Hot-Reload Watch, New Project wizard, inline CodeLens, Signature Help, snippets, and full LSP support for CADL v10.",
+  "version": "10.1.0",
   "publisher": "cadl-lang",
   "license": "MIT",
   "icon": "icon.png",
@@ -21,10 +21,13 @@
     "lsp",
     "3d",
     "gamedev",
-    "native"
+    "native",
+    "hot-reload"
   ],
   "activationEvents": [
-    "onLanguage:cadl"
+    "onLanguage:cadl",
+    "onCommand:cadl.newProject",
+    "onCommand:cadl.doctor"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -56,8 +59,104 @@
     ],
     "commands": [
       {
+        "command": "cadl.runFile",
+        "title": "CADL: Run File",
+        "icon": "$(play)"
+      },
+      {
+        "command": "cadl.runFileDebug",
+        "title": "CADL: Run File (Debug)",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "cadl.buildFile",
+        "title": "CADL: Build Native Binary",
+        "icon": "$(tools)"
+      },
+      {
+        "command": "cadl.buildShared",
+        "title": "CADL: Build Shared Library (--shared)",
+        "icon": "$(package)"
+      },
+      {
+        "command": "cadl.watchHot",
+        "title": "CADL: Hot-Reload Watch (--hot)",
+        "icon": "$(flame)"
+      },
+      {
+        "command": "cadl.runTests",
+        "title": "CADL: Run Tests",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "cadl.newProject",
+        "title": "CADL: New Project...",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "cadl.doctor",
+        "title": "CADL: Check Toolchain (doctor)",
+        "icon": "$(pulse)"
+      },
+      {
         "command": "cadl.restartServer",
-        "title": "CADL: Restart Language Server"
+        "title": "CADL: Restart Language Server",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "cadl.runFile",
+          "when": "resourceLangId == cadl",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cadl.watchHot",
+          "when": "resourceLangId == cadl",
+          "group": "navigation@2"
+        },
+        {
+          "command": "cadl.buildFile",
+          "when": "resourceLangId == cadl",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "cadl.runFile",
+          "when": "resourceLangId == cadl",
+          "group": "cadl@1"
+        },
+        {
+          "command": "cadl.runFileDebug",
+          "when": "resourceLangId == cadl",
+          "group": "cadl@2"
+        },
+        {
+          "command": "cadl.buildFile",
+          "when": "resourceLangId == cadl",
+          "group": "cadl@3"
+        },
+        {
+          "command": "cadl.watchHot",
+          "when": "resourceLangId == cadl",
+          "group": "cadl@4"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "cadl.runFile",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorTextFocus && editorLangId == cadl"
+      },
+      {
+        "command": "cadl.watchHot",
+        "key": "ctrl+alt+h",
+        "mac": "cmd+alt+h",
+        "when": "editorTextFocus && editorLangId == cadl"
       }
     ],
     "configuration": {
@@ -71,12 +170,22 @@
         "cadl.pythonPath": {
           "type": "string",
           "default": "",
-          "description": "Optional path to Python 3 executable used to run cadlc.py."
+          "description": "Optional path to Python 3 executable used when running cadlc.py."
         },
         "cadl.enableLsp": {
           "type": "boolean",
           "default": true,
           "description": "Enable the built-in cadlc LSP server for diagnostics, hover docs, go-to-definition, completion, and formatting."
+        },
+        "cadl.enableCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline Run / Build / Hot-Watch CodeLens actions above fn main() and fn test_*()."
+        },
+        "cadl.saveBeforeRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically save the active .cadl file before running or building."
         }
       }
     }

@@ -180,5 +180,50 @@
       "gl_gltf_draw_anim(model, ${2:t}, ${3:0.0}, ${4:0.0}, ${5:0.0}, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0xFFFFFF);"
     ],
     "description": "Load and draw an animated .gltf/.glb model"
+  },
+  "C99 Header Import": {
+    "prefix": "importc",
+    "body": [
+      "import c \"${1:header.h}\" as ${2:clib};"
+    ],
+    "description": "Import a C99 header directly with automatic struct/function interop"
+  },
+  "Immediate-Mode UI Panel": {
+    "prefix": "uipanel",
+    "body": [
+      "ui_begin();",
+      "ui_panel(${1:16}, ${2:16}, ${3:260}, ${4:180}, \"${5:Inspector}\");",
+      "${6:speed} = ui_slider(${1:16} + 12, ${2:16} + 44, 220, \"${7:Speed}\", ${6:speed}, 0.0, 3.0);",
+      "if ui_button(${1:16} + 12, ${2:16} + 96, 120, 32, \"${8:Reset}\") {",
+      "\t$0",
+      "}",
+      "ui_end();"
+    ],
+    "description": "CADL v10 immediate-mode UI overlay block"
+  },
+  "3D Raycast Pick": {
+    "prefix": "raypick",
+    "body": [
+      "if !ui_wants_mouse() {",
+      "\tray_from_screen(${1:mx}, ${2:my});",
+      "\tlet hit: f32 = ray_hit_sphere(${3:0.0}, ${4:1.0}, ${5:0.0}, ${6:1.0});",
+      "\tif hit >= 0.0 {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "3D screen-to-world raycast sphere pick guarded by ui_wants_mouse()"
+  },
+  "Hot-Reload Host Loop": {
+    "prefix": "hotreload",
+    "body": [
+      "let lib = hot_open(\"${1:./libgame_logic.so}\");",
+      "let state = hot_state_alloc(${2:16});",
+      "if hot_reload(lib) {",
+      "\tprintln(f\"Reloaded v{hot_version(lib)}\");",
+      "}",
+      "hot_call_state(lib, \"${3:tick}\", state, ${4:dt});"
+    ],
+    "description": "CADL v10 live state-preserving hot-reload snippet"
   }
 }

@@ -50,6 +50,8 @@ if (-not $InstalledStandalone) {
     $DestCadlcPy = Join-Path $BinDir "cadlc.py"
     if ($LocalCadlcPy) {
         Copy-Item $LocalCadlcPy $DestCadlcPy -Force
+        $LocalCompilerDir = Join-Path $LocalScript "compiler"
+        if (Test-Path $LocalCompilerDir) { Copy-Item $LocalCompilerDir (Join-Path $CadlHome "compiler") -Recurse -Force }
     } else {
         Invoke-WebRequest -Uri "$RepoRaw/bin/cadlc.py" -OutFile $DestCadlcPy -UseBasicParsing
     }

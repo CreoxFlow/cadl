@@ -33,13 +33,13 @@ jobs:
       - name: Verify VS Code extension syntax, scripts & install.sh
         run: |
           node --check editors/vscode/out/extension.js
-          python3 -m py_compile bin/cadlc.py scripts/build_standalone.py benchmarks/bench_cadl_vs_c.py tests/run_all.py
+          python3 -m py_compile bin/cadlc.py compiler/*.py scripts/build_standalone.py benchmarks/bench_cadl_vs_c.py tests/run_all.py
           bash -n install.sh
       - name: Upload VS Code extension (.vsix)
         uses: actions/upload-artifact@v4
         with:
           name: cadl-language-vsix
-          path: editors/vscode/cadl-language-10.0.0.vsix
+          path: editors/vscode/cadl-language-*.vsix
 
   test-windows:
     name: Windows (MinGW-w64 GCC)

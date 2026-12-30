@@ -113,6 +113,8 @@ def main():
                 "--distpath", out_dir,
                 "--workpath", os.path.join(work, "build"),
                 "--specpath", work,
+                "--paths", root,
+                "--collect-submodules", "compiler",
             ]
             if has_ico and os.name == "nt":
                 cmd += ["--icon", ico_path]
@@ -123,6 +125,7 @@ def main():
                 "--onefile", "--assume-yes-for-downloads",
                 f"--output-dir={out_dir}",
                 f"--output-filename=cadlc{ext}",
+                "--include-package=compiler",
             ]
             if has_ico and os.name == "nt":
                 cmd.append(f"--windows-icon-from-ico={ico_path}")
