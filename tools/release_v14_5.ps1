@@ -18,6 +18,7 @@ if (Test-Path .\tools\tcc\tcc.exe) {
     Write-Host "  Note: tools\tcc\tcc.exe not found - building slim installer (GCC/winget mode)." -ForegroundColor Yellow
     python tools\build_windows_installer.py --native-exe .\cadlc_native.exe --out .\dist\cadl-setup.exe
 }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to build cadl-setup.exe' }
 Copy-Item .\cadlc_native.exe .\dist\cadlc_native.exe -Force
 
 Write-Host "`n[3/5] Running CADL v14.5 verification suites (bootstrap + v14A + v14B + v14C)..." -ForegroundColor Cyan

@@ -133,6 +133,28 @@ static void mkdir_recursive(const char *path) {
     CreateDirectoryA(tmp, NULL);
 }
 
+static bool extract_bundled_tcc(const char *bin_dir) {
+    if (BUNDLED_TCC_COUNT == 0) return false;
+    char tcc_root[MAX_PATH];
+    snprintf(tcc_root, sizeof(tcc_root), "%s\\tcc", bin_dir);
+    mkdir_recursive(tcc_root);
+    for (size_t i = 0; i < BUNDLED_TCC_COUNT; i++) {
+        char dst[MAX_PATH];
+        snprintf(dst, sizeof(dst), "%s\\%s", tcc_root, BUNDLED_TCC_FILES[i].rel);
+        for (char *p = dst; *p; p++) { if (*p == '/') *p = '\\'; }
+        char *slash = strrchr(dst, '\\');
+        if (slash) {
+            *slash = '\0';
+            mkdir_recursive(dst);
+            *slash = '\\';
+        }
+        if (!write_file_bytes(dst, BUNDLED_TCC_FILES[i].data, BUNDLED_TCC_FILES[i].len)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool path_contains_ci(const char *haystack, const char *needle) {
     if (!haystack || !needle || !*needle) return false;
     size_t nl = strlen(needle);
@@ -408,29 +430,6 @@ def main():
         tcc_code_parts.append("static const BundledTccFile BUNDLED_TCC_FILES[1] = {{NULL, NULL, 0}};")
         tcc_code_parts.append("static const size_t BUNDLED_TCC_COUNT = 0;")
 
-    tcc_code_parts.append("""
-static bool extract_bundled_tcc(const char *bin_dir) {
-    if (BUNDLED_TCC_COUNT == 0) return false;
-    char tcc_root[MAX_PATH];
-    snprintf(tcc_root, sizeof(tcc_root), "%s\\tcc", bin_dir);
-    mkdir_recursive(tcc_root);
-    for (size_t i = 0; i < BUNDLED_TCC_COUNT; i++) {
-        char dst[MAX_PATH];
-        snprintf(dst, sizeof(dst), "%s\\%s", tcc_root, BUNDLED_TCC_FILES[i].rel);
-        for (char *p = dst; *p; p++) { if (*p == '/') *p = '\\'; }
-        char *slash = strrchr(dst, '\\');
-        if (slash) {
-            *slash = '\0';
-            mkdir_recursive(dst);
-            *slash = '\\';
-        }
-        if (!write_file_bytes(dst, BUNDLED_TCC_FILES[i].data, BUNDLED_TCC_FILES[i].len)) {
-            return false;
-        }
-    }
-    return true;
-}
-""")
     c_src = INSTALLER_C_TEMPLATE.replace("__EMBEDDED_PAYLOADS__", payloads).replace("__TCC_BUNDLE__", "\n".join(tcc_code_parts))
 
     if args.emit_c_only:
