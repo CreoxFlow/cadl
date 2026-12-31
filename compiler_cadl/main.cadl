@@ -56,12 +56,44 @@ fn find_runtime_header(entry_file: str) -> str {
     return "";
 }
 
+fn find_bundled_tcc() -> str {
+    let exe_dir = path_dirname(path_abs(arg_get(0)));
+    let c1 = path_join(path_join(exe_dir, "tcc"), "tcc.exe");
+    if file_exists(c1) { return c1; }
+    let c2 = path_join(path_join(exe_dir, "tcc"), "tcc");
+    if file_exists(c2) { return c2; }
+    let c3 = path_join(path_join(cwd(), "tools"), path_join("tcc", "tcc.exe"));
+    if file_exists(c3) { return c3; }
+    if env_has("CADL_HOME") {
+        let c4 = path_join(path_join(env_get("CADL_HOME"), "tcc"), "tcc.exe");
+        if file_exists(c4) { return c4; }
+    }
+    return "";
+}
+
 fn find_c_compiler() -> str {
+    if env_has("CADL_CC") {
+        let forced = env_get("CADL_CC");
+        if str_eq(forced, "tcc") {
+            let bt = find_bundled_tcc();
+            if str_len(bt) > 0 { return bt; }
+            let pt = which("tcc");
+            if str_len(pt) > 0 { return pt; }
+        } else if str_len(forced) > 0 {
+            if file_exists(forced) { return forced; }
+            let wf = which(forced);
+            if str_len(wf) > 0 { return wf; }
+        }
+    }
     let cc = which("gcc");
     if str_len(cc) > 0 { return cc; }
     cc = which("clang");
     if str_len(cc) > 0 { return cc; }
     cc = which("cc");
+    if str_len(cc) > 0 { return cc; }
+    cc = find_bundled_tcc();
+    if str_len(cc) > 0 { return cc; }
+    cc = which("tcc");
     if str_len(cc) > 0 { return cc; }
     return "";
 }
@@ -104,14 +136,42 @@ fn hash_content_hex(s: str) -> str {
     return out;
 }
 
+fn is_tinycc(cc: str) -> bool {
+    let bn = path_basename(cc);
+    if str_eq(bn, "tcc") || str_eq(bn, "tcc.exe") || str_eq(bn, "TCC.EXE") { return true; }
+    return str_starts_with(bn, "tcc") || str_starts_with(bn, "TCC");
+}
+
 fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
     let cc = find_c_compiler();
     if str_len(cc) == 0 {
-        eprintln("error[E0502]: No C compiler (gcc/clang/cc) found on PATH");
+        eprintln("error[E0502]: No C compiler (gcc/clang/cc/tcc) found on PATH or bundled");
         return 1;
     }
     let args = vec<str>();
     args.push(cc);
+    if is_tinycc(cc) {
+        let tcc_dir = path_dirname(path_abs(cc));
+        let inc_dir = path_join(tcc_dir, "include");
+        let inc_win = path_join(inc_dir, "winapi");
+        let lib_dir = path_join(tcc_dir, "lib");
+        if fs_is_dir(inc_dir) {
+            args.push(str_concat("-I", inc_dir));
+        }
+        if fs_is_dir(inc_win) {
+            args.push(str_concat("-I", inc_win));
+        }
+        if fs_is_dir(lib_dir) {
+            args.push(str_concat("-L", lib_dir));
+        }
+        args.push(c_file);
+        args.push("-o");
+        args.push(out_exe);
+        if !is_windows_host() {
+            args.push("-lm");
+        }
+        return proc_exec_args(args);
+    }
     args.push("-O2");
     args.push("-std=c99");
     if is_windows_host() {
@@ -342,7 +402,7 @@ fn cmd_test_native(target: str, no_cache: bool) -> i32 {
 }
 
 fn print_usage() {
-    println("CADL v14.0.0 Self-Hosted Compiler (cadlc_native)");
+    println("CADL v14.5.0 Self-Hosted Compiler (cadlc_native)");
     println("Usage:");
     println("  cadlc init [name]                     Initialize a CADL project with cadl.toml");
     println("  cadlc new <name>                      Create a new CADL project directory");
@@ -365,7 +425,7 @@ fn main() -> i32 {
 
     let cmd = cli_args[1];
     if str_eq(cmd, "version") || str_eq(cmd, "--version") {
-        println("cadlc v14.0.0 (self-hosted native CADL compiler)");
+        println("cadlc v14.5.0 (self-hosted native CADL compiler)");
         return 0;
     }
 

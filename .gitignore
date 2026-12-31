@@ -24,3 +24,4 @@ web_dist/
 web_dist_native/
 *.dll
 *.so
+tools/tcc/

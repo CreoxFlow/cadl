@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a standalone single-file Windows installer: cadl-setup.exe.
+r"""Build a standalone single-file Windows installer: cadl-setup.exe.
 
 Embeds cadlc_native.exe + compiler_cadl/runtime_c99.h directly into a tiny
 zero-dependency Win32 C99 executable that:
@@ -103,6 +103,7 @@ INSTALLER_C_TEMPLATE = r'''// CADL v14 Standalone Windows Installer (generated b
 #include <ctype.h>
 
 __EMBEDDED_PAYLOADS__
+__TCC_BUNDLE__
 
 static bool write_file_bytes(const char *path, const unsigned char *data, size_t len) {
     FILE *f = fopen(path, "wb");
@@ -199,7 +200,7 @@ static bool has_c_compiler(char *out_buf, size_t out_sz) {
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     printf("============================================================\n");
-    printf("  CADL v14.0.0 Setup  (Native Self-Hosted Compiler)\n");
+    printf("  CADL v14.5.0 Setup  (Native Self-Hosted Compiler)\n");
     printf("  https://github.com/CreoxFlow/cadl\n");
     printf("============================================================\n\n");
 
@@ -242,7 +243,12 @@ int main(void) {
     if (!file_exists_win(cadlc_cmd)) {
         write_file_bytes(cadlc_exe, CADLC_NATIVE_EXE, CADLC_NATIVE_EXE_LEN);
     }
-    printf("  OK: Installed cadlc_native.exe + runtime_c99.h\n\n");
+    printf("  OK: Installed cadlc_native.exe + runtime_c99.h\n");
+    bool has_bundled_tcc = extract_bundled_tcc(bin_dir);
+    if (has_bundled_tcc) {
+        printf("  OK: Installed bundled TinyCC (tcc) zero-dependency C99 backend\n");
+    }
+    printf("\n");
 
     // 2. Add to User PATH
     printf("[2/4] Updating User PATH ...\n");
@@ -252,12 +258,15 @@ int main(void) {
         printf("  Note: Could not update Registry PATH automatically. Add %s to PATH manually.\n\n", bin_dir);
     }
 
-    // 3. Check for C compiler (GCC / Clang)
-    printf("[3/4] Checking for C99 backend compiler (gcc / clang) ...\n");
+    // 3. Check for C compiler (GCC / Clang / bundled TinyCC)
+    printf("[3/4] Checking for C99 backend compiler ...\n");
     char cc_path[MAX_PATH];
     bool have_cc = has_c_compiler(cc_path, sizeof(cc_path));
     if (have_cc) {
-        printf("  OK: Found %s\n\n", cc_path);
+        printf("  OK: Found system %s\n\n", cc_path);
+    } else if (has_bundled_tcc) {
+        have_cc = true;
+        printf("  OK: Using bundled TinyCC (tcc.exe) - zero external dependencies needed!\n\n");
     } else {
         printf("  No gcc.exe or clang.exe found on PATH.\n");
         printf("  CADL compiles via C99 and needs MinGW-w64 GCC (WinLibs).\n");
@@ -325,6 +334,7 @@ def main():
     parser.add_argument("--native-exe", default="", help="Path to Windows cadlc_native.exe")
     parser.add_argument("--out", default="cadl-setup.exe", help="Output installer .exe path")
     parser.add_argument("--emit-c-only", default="", help="Optional path to emit C source without invoking gcc")
+    parser.add_argument("--tcc-dir", default="", help="Optional TinyCC (tcc) folder to bundle inside cadl-setup.exe for zero-dependency installs")
     args = parser.parse_args()
 
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -357,7 +367,71 @@ def main():
         c_byte_array("SAMPLE_RUN_BAT_BYTES", SAMPLE_RUN_BAT.replace("\n", "\r\n").encode("utf-8")),
         c_byte_array("SAMPLE_README_TXT_BYTES", SAMPLE_README_TXT.replace("\n", "\r\n").encode("utf-8")),
     ])
-    c_src = INSTALLER_C_TEMPLATE.replace("__EMBEDDED_PAYLOADS__", payloads)
+    tcc_dir = args.tcc_dir
+    if not tcc_dir:
+        auto_tcc = os.path.join(repo_root, "tools", "tcc")
+        if os.path.isfile(os.path.join(auto_tcc, "tcc.exe")):
+            tcc_dir = auto_tcc
+
+    tcc_decls = []
+    tcc_entries = []
+    if tcc_dir and os.path.isdir(tcc_dir):
+        idx = 0
+        for root, dirs, fnames in os.walk(tcc_dir):
+            dirs[:] = [d for d in sorted(dirs) if d.lower() not in ("doc", "docs", "examples", "tests")]
+            for fn in sorted(fnames):
+                low = fn.lower()
+                rel = os.path.relpath(os.path.join(root, fn), tcc_dir).replace("\\", "/")
+                top = rel.split("/")[0].lower()
+                keep = (top in ("include", "lib")) or low.endswith((".exe", ".dll", ".a", ".def", ".o", ".h"))
+                if not keep:
+                    continue
+                fp = os.path.join(root, fn)
+                with open(fp, "rb") as tf:
+                    data = tf.read()
+                cname = f"TCC_FILE_{idx}"
+                tcc_decls.append(c_byte_array(cname, data))
+                tcc_entries.append((rel, cname, len(data)))
+                idx += 1
+        print(f"[cadl-setup] Bundling {len(tcc_entries)} TinyCC file(s) from {tcc_dir}")
+
+    tcc_code_parts = list(tcc_decls)
+    tcc_code_parts.append("typedef struct { const char *rel; const unsigned char *data; size_t len; } BundledTccFile;")
+    if tcc_entries:
+        tcc_code_parts.append("static const BundledTccFile BUNDLED_TCC_FILES[] = {")
+        for rel, cname, dlen in tcc_entries:
+            esc_rel = rel.replace("\\", "/").replace('"', '\\"')
+            tcc_code_parts.append(f'    {{"{esc_rel}", {cname}, {dlen}}},')
+        tcc_code_parts.append("};")
+        tcc_code_parts.append(f"static const size_t BUNDLED_TCC_COUNT = {len(tcc_entries)};")
+    else:
+        tcc_code_parts.append("static const BundledTccFile BUNDLED_TCC_FILES[1] = {{NULL, NULL, 0}};")
+        tcc_code_parts.append("static const size_t BUNDLED_TCC_COUNT = 0;")
+
+    tcc_code_parts.append("""
+static bool extract_bundled_tcc(const char *bin_dir) {
+    if (BUNDLED_TCC_COUNT == 0) return false;
+    char tcc_root[MAX_PATH];
+    snprintf(tcc_root, sizeof(tcc_root), "%s\\tcc", bin_dir);
+    mkdir_recursive(tcc_root);
+    for (size_t i = 0; i < BUNDLED_TCC_COUNT; i++) {
+        char dst[MAX_PATH];
+        snprintf(dst, sizeof(dst), "%s\\%s", tcc_root, BUNDLED_TCC_FILES[i].rel);
+        for (char *p = dst; *p; p++) { if (*p == '/') *p = '\\'; }
+        char *slash = strrchr(dst, '\\');
+        if (slash) {
+            *slash = '\0';
+            mkdir_recursive(dst);
+            *slash = '\\';
+        }
+        if (!write_file_bytes(dst, BUNDLED_TCC_FILES[i].data, BUNDLED_TCC_FILES[i].len)) {
+            return false;
+        }
+    }
+    return true;
+}
+""")
+    c_src = INSTALLER_C_TEMPLATE.replace("__EMBEDDED_PAYLOADS__", payloads).replace("__TCC_BUNDLE__", "\n".join(tcc_code_parts))
 
     if args.emit_c_only:
         with open(args.emit_c_only, "w", encoding="utf-8") as f:
