@@ -1603,6 +1603,8 @@ static inline const char *which(const char *exe) {
             if (fs_is_file(cand_exe)) { free(dir); return cand_exe; }
             const char *cand_cmd = str_concat(cand, ".cmd");
             if (fs_is_file(cand_cmd)) { free(dir); return cand_cmd; }
+            const char *cand_bat = str_concat(cand, ".bat");
+            if (fs_is_file(cand_bat)) { free(dir); return cand_bat; }
 #endif
             free(dir);
         }
@@ -1613,6 +1615,10 @@ static inline const char *which(const char *exe) {
 }
 static inline int32_t proc_run(const char *cmd) {
     if (!cmd || !*cmd) return -1;
+#ifdef __EMSCRIPTEN__
+    (void)cmd;
+    return -1;
+#else
     int rc = system(cmd);
     if (rc < 0) return -1;
 #ifdef _WIN32
@@ -1621,9 +1627,14 @@ static inline int32_t proc_run(const char *cmd) {
     if ((rc & 0x7f) == 0) return (int32_t)((rc >> 8) & 0xff);
     return (int32_t)rc;
 #endif
+#endif
 }
 static inline const char *proc_exec(const char *cmd) {
     if (!cmd || !*cmd) return "";
+#ifdef __EMSCRIPTEN__
+    (void)cmd;
+    return "";
+#else
 #ifdef _WIN32
     FILE *fp = _popen(cmd, "r");
 #else
@@ -1660,6 +1671,7 @@ static inline const char *proc_exec(const char *cmd) {
     out[len] = '\0';
     free(buf);
     return out;
+#endif
 }
 static inline int32_t proc_exec_args(Vec_str args) {
     if (!args || args->len <= 0) return -1;
@@ -1686,7 +1698,22 @@ static inline int32_t proc_exec_args(Vec_str args) {
         if (quote) cmd[len++] = '"';
         cmd[len] = '\0';
     }
+#ifdef _WIN32
+    int32_t rc;
+    if (cmd[0] == '"') {
+        char *wrapped = (char *)malloc(len + 3);
+        wrapped[0] = '"';
+        memcpy(wrapped + 1, cmd, len);
+        wrapped[len + 1] = '"';
+        wrapped[len + 2] = '\0';
+        rc = proc_run(wrapped);
+        free(wrapped);
+    } else {
+        rc = proc_run(cmd);
+    }
+#else
     int32_t rc = proc_run(cmd);
+#endif
     free(cmd);
     return rc;
 }

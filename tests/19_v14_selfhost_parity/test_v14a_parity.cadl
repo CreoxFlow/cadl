@@ -1,0 +1,154 @@
+// CADL v14A Self-Hosting Parity Native Test Suite
+// Exercises: impl blocks, generics (structs + fns), Option/Result/?/match, and C interop.
+import "c:math.h";
+
+extern fn hypot(x: f64, y: f64) -> f64;
+
+enum Mode {
+    Fast,
+    Safe,
+    Debug
+}
+
+struct Counter {
+    val: i32,
+    steps: i32
+}
+
+impl Counter {
+    fn new(start: i32) -> Counter {
+        return Counter { val: start, steps: 0 };
+    }
+
+    fn get(self) -> i32 {
+        return self.val;
+    }
+
+    fn add(mut self, delta: i32) {
+        self.val = self.val + delta;
+        self.steps = self.steps + 1;
+    }
+
+    fn add_twice(mut self, delta: i32) {
+        self.add(delta);
+        self.add(delta);
+    }
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+fn pick_first<T>(a: T, b: T) -> T {
+    return a;
+}
+
+fn make_pair<A, B>(a: A, b: B) -> Pair<A, B> {
+    return Pair<A, B> { first: a, second: b };
+}
+
+fn find_positive(x: i32) -> Option<i32> {
+    if x > 0 {
+        return Some(x * 2);
+    }
+    return None;
+}
+
+fn double_positive(x: i32) -> Option<i32> {
+    let v = find_positive(x)?;
+    return Some(v + 1);
+}
+
+fn safe_div(a: i32, b: i32) -> Result<i32, str> {
+    if b == 0 {
+        return Err("division by zero");
+    }
+    return Ok(a / b);
+}
+
+fn chain_div(a: i32, b: i32, c: i32) -> Result<i32, str> {
+    let q = safe_div(a, b)?;
+    let r = safe_div(q, c)?;
+    return Ok(r);
+}
+
+fn test_impl_blocks() {
+    let c = Counter::new(10);
+    assert(c.get() == 10, "Counter::new");
+    c.add(5);
+    assert(c.get() == 15 && c.steps == 1, "Counter.add mut self");
+    c.add_twice(4);
+    assert(c.get() == 23 && c.steps == 3, "Counter.add_twice nested mut self");
+}
+
+fn test_generics() {
+    let a = pick_first(42, 99);
+    assert(a == 42, "generic fn inferred i32");
+    let s = pick_first("cadl", "other");
+    assert(str_eq(s, "cadl"), "generic fn inferred str");
+    let e = pick_first<i32>(7, 8);
+    assert(e == 7, "generic fn explicit <i32>");
+
+    let p1 = make_pair(100, "score");
+    assert(p1.first == 100 && str_eq(p1.second, "score"), "generic Pair<i32,str>");
+    let p2 = make_pair("level", 14);
+    assert(str_eq(p2.first, "level") && p2.second == 14, "generic Pair<str,i32>");
+}
+
+fn test_option_result_try_match() {
+    let o1 = double_positive(5);
+    let got_o1: i32 = -1;
+    match o1 {
+        Some(v) => { got_o1 = v; },
+        None => { got_o1 = 0; }
+    }
+    assert(got_o1 == 11, "Option Some + ? propagation");
+
+    let o2 = double_positive(-3);
+    let got_o2: i32 = -1;
+    match o2 {
+        Some(v) => { got_o2 = v; },
+        None => { got_o2 = 0; }
+    }
+    assert(got_o2 == 0, "Option None + ? early return");
+
+    let r1 = chain_div(100, 5, 4);
+    let got_r1: i32 = -1;
+    match r1 {
+        Ok(v) => { got_r1 = v; },
+        Err(msg) => { got_r1 = -99; }
+    }
+    assert(got_r1 == 5, "Result Ok + ? chaining");
+
+    let r2 = chain_div(100, 0, 4);
+    let got_err = "";
+    match r2 {
+        Ok(v) => { got_err = "unexpected"; },
+        Err(msg) => { got_err = msg; }
+    }
+    assert(str_eq(got_err, "division by zero"), "Result Err + ? early return");
+
+    let m = Mode::Safe;
+    let mcode: i32 = 0;
+    match m {
+        Mode::Fast => { mcode = 1; },
+        Mode::Safe => { mcode = 2; },
+        Mode::Debug => { mcode = 3; }
+    }
+    assert(mcode == 2, "exhaustive enum match");
+}
+
+fn test_c_interop() {
+    let h = hypot(3.0, 4.0);
+    assert(h > 4.99 && h < 5.01, "C interop extern fn hypot(3, 4) == 5");
+}
+
+fn main() -> i32 {
+    test_impl_blocks();
+    test_generics();
+    test_option_result_try_match();
+    test_c_interop();
+    println("PASS: CADL v14A self-hosting parity (impl, generics, Option/Result/?/match, C interop)");
+    return 0;
+}

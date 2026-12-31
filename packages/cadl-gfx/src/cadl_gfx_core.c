@@ -532,6 +532,8 @@ static void _gfx_recompute_matrices(void) {
     _gfx_m4_mul(_gfx_light_space, lproj, lview);
 }
 
+static bool _gfx_keys[256] = {0};
+
 #ifdef _WIN32
 static LRESULT CALLBACK _gfx_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CLOSE || msg == WM_DESTROY) {
@@ -539,9 +541,30 @@ static LRESULT CALLBACK _gfx_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         PostQuitMessage(0);
         return 0;
     }
-    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
-        _gfx_open = false;
-        PostQuitMessage(0);
+    if (msg == WM_SIZE) {
+        int nw = (int)LOWORD(lp);
+        int nh = (int)HIWORD(lp);
+        if (nw > 0 && nh > 0) {
+            _gfx_w = nw;
+            _gfx_h = nh;
+        }
+        return 0;
+    }
+    if (msg == WM_KILLFOCUS) {
+        memset(_gfx_keys, 0, sizeof(_gfx_keys));
+        return 0;
+    }
+    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
+        if (wp < 256) _gfx_keys[wp] = true;
+        if (wp == VK_ESCAPE) {
+            _gfx_open = false;
+            PostQuitMessage(0);
+            return 0;
+        }
+        return 0;
+    }
+    if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
+        if (wp < 256) _gfx_keys[wp] = false;
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
@@ -1378,6 +1401,8 @@ int32_t gfx_init(const char *title, int32_t width, int32_t height) {
     _gfx_init_common(width, height, false);
     ShowWindow(_gfx_hwnd, SW_SHOW);
     UpdateWindow(_gfx_hwnd);
+    SetForegroundWindow(_gfx_hwnd);
+    SetFocus(_gfx_hwnd);
     return 1;
 #else
     (void)title;
@@ -1716,4 +1741,217 @@ float gfx_light_space_checksum(void) {
     float s = 0.0f;
     for (int i = 0; i < 16; i++) s += fabsf(_gfx_light_space[i]);
     return s;
+}
+
+/* =====================================================================
+ * v14D Game Input, Window Title & OpenGL 3.3 Core 2D HUD Overlay
+ * ===================================================================== */
+
+bool gfx_key_down(int32_t vk) {
+    if (vk < 0 || vk >= 256) return false;
+    if (_gfx_keys[vk]) return true;
+#ifdef _WIN32
+    if (!_gfx_headless && _gfx_hwnd && GetForegroundWindow() == _gfx_hwnd) {
+        if ((GetAsyncKeyState(vk) & 0x8000) != 0) return true;
+    }
+#endif
+    return false;
+}
+
+void gfx_set_title(const char *title) {
+#ifdef _WIN32
+    if (!_gfx_headless && _gfx_hwnd && title) {
+        SetWindowTextA(_gfx_hwnd, title);
+    }
+#else
+    (void)title;
+#endif
+}
+
+#ifdef _WIN32
+static GLuint _gfx_hud_prog = 0;
+static GLuint _gfx_hud_vao = 0;
+static GLuint _gfx_hud_vbo = 0;
+
+static void _gfx_hud_ensure_init(void) {
+    if (_gfx_hud_prog || _gfx_headless) return;
+    const char *vs_src =
+        "#version 330 core\n"
+        "layout(location=0) in vec2 aPos;\n"
+        "uniform vec3 uPos;\n"
+        "uniform vec3 uSize;\n"
+        "uniform vec3 uScreen;\n"
+        "void main() {\n"
+        "  vec2 px = uPos.xy + aPos * uSize.xy;\n"
+        "  vec2 ndc = vec2((px.x / uScreen.x) * 2.0 - 1.0, 1.0 - (px.y / uScreen.y) * 2.0);\n"
+        "  gl_Position = vec4(ndc, 0.0, 1.0);\n"
+        "}\n";
+    const char *fs_src =
+        "#version 330 core\n"
+        "uniform vec3 uColor;\n"
+        "uniform float uAlpha;\n"
+        "out vec4 FragColor;\n"
+        "void main() { FragColor = vec4(uColor, uAlpha); }\n";
+    GLuint vs = _glCreateShader(GL_VERTEX_SHADER);
+    _glShaderSource(vs, 1, &vs_src, NULL);
+    _glCompileShader(vs);
+    GLuint fs = _glCreateShader(GL_FRAGMENT_SHADER);
+    _glShaderSource(fs, 1, &fs_src, NULL);
+    _glCompileShader(fs);
+    _gfx_hud_prog = _glCreateProgram();
+    _glAttachShader(_gfx_hud_prog, vs);
+    _glAttachShader(_gfx_hud_prog, fs);
+    _glLinkProgram(_gfx_hud_prog);
+    _glDeleteShader(vs);
+    _glDeleteShader(fs);
+
+    float verts[12] = { 0.0f, 0.0f,  1.0f, 0.0f,  1.0f, 1.0f,  0.0f, 0.0f,  1.0f, 1.0f,  0.0f, 1.0f };
+    _glGenVertexArrays(1, &_gfx_hud_vao);
+    _glGenBuffers(1, &_gfx_hud_vbo);
+    _glBindVertexArray(_gfx_hud_vao);
+    _glBindBuffer(GL_ARRAY_BUFFER, _gfx_hud_vbo);
+    _glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+    _glEnableVertexAttribArray(0);
+    _glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (const void *)0);
+    _glBindVertexArray(0);
+}
+#endif
+
+void gfx_hud_rect(float x, float y, float w, float h, float r, float g, float b, float a) {
+#ifdef _WIN32
+    if (!_gfx_initialized || _gfx_headless) return;
+    _gfx_hud_ensure_init();
+    if (!_gfx_hud_prog) return;
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    _glUseProgram(_gfx_hud_prog);
+    _glUniform3f(_glGetUniformLocation(_gfx_hud_prog, "uPos"), x, y, 0.0f);
+    _glUniform3f(_glGetUniformLocation(_gfx_hud_prog, "uSize"), w, h, 0.0f);
+    _glUniform3f(_glGetUniformLocation(_gfx_hud_prog, "uScreen"), 1280.0f, 720.0f, 1.0f);
+    _glUniform3f(_glGetUniformLocation(_gfx_hud_prog, "uColor"), r, g, b);
+    _glUniform1f(_glGetUniformLocation(_gfx_hud_prog, "uAlpha"), a);
+    _glBindVertexArray(_gfx_hud_vao);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    _glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)r; (void)g; (void)b; (void)a;
+#endif
+}
+
+void gfx_hud_bar(float x, float y, float w, float h, float ratio, float r, float g, float b) {
+    if (ratio < 0.0f) ratio = 0.0f;
+    if (ratio > 1.0f) ratio = 1.0f;
+    gfx_hud_rect(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, 0.04f, 0.06f, 0.10f, 0.78f);
+    gfx_hud_rect(x, y, w, h, 0.12f, 0.16f, 0.24f, 0.85f);
+    if (ratio > 0.001f) {
+        gfx_hud_rect(x, y, w * ratio, h, r, g, b, 0.95f);
+    }
+}
+
+static void _gfx_glyph5x7(char ch, uint8_t rows[7]) {
+    memset(rows, 0, 7);
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    switch (ch) {
+        case '0': { uint8_t d[7]={14,17,19,21,25,17,14}; memcpy(rows,d,7); break; }
+        case '1': { uint8_t d[7]={4,12,4,4,4,4,14}; memcpy(rows,d,7); break; }
+        case '2': { uint8_t d[7]={14,17,1,2,4,8,31}; memcpy(rows,d,7); break; }
+        case '3': { uint8_t d[7]={30,1,1,14,1,1,30}; memcpy(rows,d,7); break; }
+        case '4': { uint8_t d[7]={2,6,10,18,31,2,2}; memcpy(rows,d,7); break; }
+        case '5': { uint8_t d[7]={31,16,30,1,1,17,14}; memcpy(rows,d,7); break; }
+        case '6': { uint8_t d[7]={14,16,30,17,17,17,14}; memcpy(rows,d,7); break; }
+        case '7': { uint8_t d[7]={31,1,2,4,8,8,8}; memcpy(rows,d,7); break; }
+        case '8': { uint8_t d[7]={14,17,17,14,17,17,14}; memcpy(rows,d,7); break; }
+        case '9': { uint8_t d[7]={14,17,17,15,1,1,14}; memcpy(rows,d,7); break; }
+        case 'A': { uint8_t d[7]={14,17,17,31,17,17,17}; memcpy(rows,d,7); break; }
+        case 'B': { uint8_t d[7]={30,17,17,30,17,17,30}; memcpy(rows,d,7); break; }
+        case 'C': { uint8_t d[7]={14,17,16,16,16,17,14}; memcpy(rows,d,7); break; }
+        case 'D': { uint8_t d[7]={28,18,17,17,17,18,28}; memcpy(rows,d,7); break; }
+        case 'E': { uint8_t d[7]={31,16,16,30,16,16,31}; memcpy(rows,d,7); break; }
+        case 'F': { uint8_t d[7]={31,16,16,30,16,16,16}; memcpy(rows,d,7); break; }
+        case 'G': { uint8_t d[7]={14,17,16,23,17,17,14}; memcpy(rows,d,7); break; }
+        case 'H': { uint8_t d[7]={17,17,17,31,17,17,17}; memcpy(rows,d,7); break; }
+        case 'I': { uint8_t d[7]={14,4,4,4,4,4,14}; memcpy(rows,d,7); break; }
+        case 'J': { uint8_t d[7]={7,2,2,2,18,18,12}; memcpy(rows,d,7); break; }
+        case 'K': { uint8_t d[7]={17,18,20,24,20,18,17}; memcpy(rows,d,7); break; }
+        case 'L': { uint8_t d[7]={16,16,16,16,16,16,31}; memcpy(rows,d,7); break; }
+        case 'M': { uint8_t d[7]={17,27,21,21,17,17,17}; memcpy(rows,d,7); break; }
+        case 'N': { uint8_t d[7]={17,25,21,19,17,17,17}; memcpy(rows,d,7); break; }
+        case 'O': { uint8_t d[7]={14,17,17,17,17,17,14}; memcpy(rows,d,7); break; }
+        case 'P': { uint8_t d[7]={30,17,17,30,16,16,16}; memcpy(rows,d,7); break; }
+        case 'Q': { uint8_t d[7]={14,17,17,17,21,18,13}; memcpy(rows,d,7); break; }
+        case 'R': { uint8_t d[7]={30,17,17,30,20,18,17}; memcpy(rows,d,7); break; }
+        case 'S': { uint8_t d[7]={15,16,16,14,1,1,30}; memcpy(rows,d,7); break; }
+        case 'T': { uint8_t d[7]={31,4,4,4,4,4,4}; memcpy(rows,d,7); break; }
+        case 'U': { uint8_t d[7]={17,17,17,17,17,17,14}; memcpy(rows,d,7); break; }
+        case 'V': { uint8_t d[7]={17,17,17,17,17,10,4}; memcpy(rows,d,7); break; }
+        case 'W': { uint8_t d[7]={17,17,17,21,21,27,17}; memcpy(rows,d,7); break; }
+        case 'X': { uint8_t d[7]={17,17,10,4,10,17,17}; memcpy(rows,d,7); break; }
+        case 'Y': { uint8_t d[7]={17,17,10,4,4,4,4}; memcpy(rows,d,7); break; }
+        case 'Z': { uint8_t d[7]={31,1,2,4,8,16,31}; memcpy(rows,d,7); break; }
+        case ':': { uint8_t d[7]={0,4,4,0,4,4,0}; memcpy(rows,d,7); break; }
+        case '/': { uint8_t d[7]={1,1,2,4,8,16,16}; memcpy(rows,d,7); break; }
+        case '!': { uint8_t d[7]={4,4,4,4,4,0,4}; memcpy(rows,d,7); break; }
+        case '-': { uint8_t d[7]={0,0,0,31,0,0,0}; memcpy(rows,d,7); break; }
+        case '.': { uint8_t d[7]={0,0,0,0,0,6,6}; memcpy(rows,d,7); break; }
+        case '+': { uint8_t d[7]={0,4,4,31,4,4,0}; memcpy(rows,d,7); break; }
+        case '(': { uint8_t d[7]={2,4,8,8,8,4,2}; memcpy(rows,d,7); break; }
+        case ')': { uint8_t d[7]={8,4,2,2,2,4,8}; memcpy(rows,d,7); break; }
+        case '[': { uint8_t d[7]={14,8,8,8,8,8,14}; memcpy(rows,d,7); break; }
+        case ']': { uint8_t d[7]={14,2,2,2,2,2,14}; memcpy(rows,d,7); break; }
+        default: break;
+    }
+}
+
+void gfx_hud_text(float x, float y, float scale, float r, float g, float b, const char *text) {
+#ifdef _WIN32
+    if (!_gfx_initialized || _gfx_headless || !text) return;
+    _gfx_hud_ensure_init();
+    if (!_gfx_hud_prog) return;
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    _glUseProgram(_gfx_hud_prog);
+    GLint loc_pos  = _glGetUniformLocation(_gfx_hud_prog, "uPos");
+    GLint loc_size = _glGetUniformLocation(_gfx_hud_prog, "uSize");
+    GLint loc_scr  = _glGetUniformLocation(_gfx_hud_prog, "uScreen");
+    GLint loc_col  = _glGetUniformLocation(_gfx_hud_prog, "uColor");
+    GLint loc_alp  = _glGetUniformLocation(_gfx_hud_prog, "uAlpha");
+    _glUniform3f(loc_scr, 1280.0f, 720.0f, 1.0f);
+    _glUniform3f(loc_size, scale, scale, 0.0f);
+    _glBindVertexArray(_gfx_hud_vao);
+    float cx = x;
+    for (const char *p = text; *p; p++) {
+        if (*p == ' ') { cx += 6.0f * scale; continue; }
+        uint8_t rows[7];
+        _gfx_glyph5x7(*p, rows);
+        for (int ry = 0; ry < 7; ry++) {
+            uint8_t bits = rows[ry];
+            for (int rx = 0; rx < 5; rx++) {
+                if (bits & (16 >> rx)) {
+                    _glUniform3f(loc_pos, cx + rx * scale + 1.0f, y + ry * scale + 1.0f, 0.0f);
+                    _glUniform3f(loc_col, 0.0f, 0.0f, 0.0f);
+                    _glUniform1f(loc_alp, 0.65f);
+                    glDrawArrays(GL_TRIANGLES, 0, 6);
+                    _glUniform3f(loc_pos, cx + rx * scale, y + ry * scale, 0.0f);
+                    _glUniform3f(loc_col, r, g, b);
+                    _glUniform1f(loc_alp, 1.0f);
+                    glDrawArrays(GL_TRIANGLES, 0, 6);
+                }
+            }
+        }
+        cx += 6.0f * scale;
+    }
+    _glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+#else
+    (void)x; (void)y; (void)scale; (void)r; (void)g; (void)b; (void)text;
+#endif
 }

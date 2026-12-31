@@ -1,11 +1,6 @@
-// CADL v13 Self-Hosted Compiler — Linear Ownership Pass (Use-After-Move / Use-After-Free / Double-Free)
+// CADL v14A Self-Hosted Compiler — Linear Ownership Pass (Use-After-Move / Use-After-Free / Double-Free)
 import "ast.cadl";
 import "typecheck.cadl";
-
-// State values in own_state map<str, i32>:
-//   0 = alive
-//   1 = moved
-//   2 = freed
 
 fn is_owned_type(t: str) -> bool {
     return is_vec_type(t) || is_map_type(t);
@@ -32,11 +27,11 @@ fn own_check_use(p: Program, id: i32, own_state: map<str, i32>) {
         own_check_use(p, n.right, own_state);
         return;
     }
-    if n.kind == NodeKind::ND_UNARY || n.kind == NodeKind::ND_FIELD || n.kind == NodeKind::ND_CAST {
+    if n.kind == NodeKind::ND_UNARY || n.kind == NodeKind::ND_FIELD || n.kind == NodeKind::ND_CAST || n.kind == NodeKind::ND_TRY || n.kind == NodeKind::ND_OPTION_SOME || n.kind == NodeKind::ND_RESULT_OK || n.kind == NodeKind::ND_RESULT_ERR {
         own_check_use(p, n.left, own_state);
         return;
     }
-    if n.kind == NodeKind::ND_CALL {
+    if n.kind == NodeKind::ND_CALL || n.kind == NodeKind::ND_STATIC_CALL {
         for i in 0..n.child_count {
             own_check_use(p, p.child_ids[n.child_start + i], own_state);
         }
@@ -72,7 +67,6 @@ fn own_check_stmt(p: Program, id: i32, own_state: map<str, i32>) {
         own_check_use(p, n.left, own_state);
         let init_n = p.nodes[n.left];
         let vt = p.node_types[id];
-        // Moving an owned local into another binding marks the source as moved
         if init_n.kind == NodeKind::ND_IDENT && own_state.has(init_n.name) {
             own_state.set(init_n.name, 1);
         }
@@ -136,6 +130,15 @@ fn own_check_stmt(p: Program, id: i32, own_state: map<str, i32>) {
         return;
     }
 
+    if n.kind == NodeKind::ND_MATCH {
+        own_check_use(p, n.left, own_state);
+        for i in 0..n.child_count {
+            let arm = p.match_arms[n.child_start + i];
+            own_check_stmt(p, arm.body_id, own_state);
+        }
+        return;
+    }
+
     if n.kind == NodeKind::ND_WHILE {
         own_check_use(p, n.left, own_state);
         own_check_stmt(p, n.right, own_state);
@@ -164,6 +167,7 @@ fn own_check_stmt(p: Program, id: i32, own_state: map<str, i32>) {
 fn check_ownership(p: Program) {
     for i in 0..p.fns.len {
         let fd = p.fns[i];
+        if fd.tparam_count > 0 { continue; }
         let own_state = map<str, i32>();
         own_check_stmt(p, fd.body_id, own_state);
     }

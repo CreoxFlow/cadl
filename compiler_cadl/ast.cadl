@@ -1,4 +1,4 @@
-// CADL v13 Self-Hosted Compiler — AST, Token Types, Program Arena & Diagnostics
+// CADL v14A Self-Hosted Compiler — AST, Token Types, Program Arena & Diagnostics
 
 enum TokKind {
     TK_EOF,
@@ -26,6 +26,9 @@ enum TokKind {
     TK_PUB,
     TK_AS,
     TK_FREE,
+    TK_IMPL,
+    TK_MATCH,
+    TK_EXTERN,
     TK_LPAREN,
     TK_RPAREN,
     TK_LBRACE,
@@ -39,6 +42,8 @@ enum TokKind {
     TK_DOT,
     TK_DOTDOT,
     TK_ARROW,
+    TK_FATARROW,
+    TK_QUESTION,
     TK_EQ,
     TK_EQEQ,
     TK_BANGEQ,
@@ -76,6 +81,7 @@ enum NodeKind {
     ND_WHILE,
     ND_FOR_RANGE,
     ND_FOR_IN,
+    ND_MATCH,
     ND_RETURN,
     ND_BREAK,
     ND_CONTINUE,
@@ -89,6 +95,7 @@ enum NodeKind {
     ND_BINOP,
     ND_UNARY,
     ND_CALL,
+    ND_STATIC_CALL,
     ND_METHOD_CALL,
     ND_FIELD,
     ND_INDEX,
@@ -96,6 +103,11 @@ enum NodeKind {
     ND_ENUM_LIT,
     ND_VEC_ALLOC,
     ND_MAP_ALLOC,
+    ND_OPTION_SOME,
+    ND_OPTION_NONE,
+    ND_RESULT_OK,
+    ND_RESULT_ERR,
+    ND_TRY,
     ND_CAST
 }
 
@@ -127,10 +139,18 @@ struct ParamDecl {
     is_mut: i32
 }
 
+struct MatchArmDecl {
+    pat_kind: str,
+    pat_bind: str,
+    body_id: i32
+}
+
 struct StructDecl {
     name: str,
     field_start: i32,
     field_count: i32,
+    tparam_start: i32,
+    tparam_count: i32,
     file: str,
     line: i32,
     col: i32
@@ -154,10 +174,24 @@ struct ConstDecl {
     col: i32
 }
 
+struct ExternFnDecl {
+    name: str,
+    param_start: i32,
+    param_count: i32,
+    ret_type: str,
+    file: str,
+    line: i32,
+    col: i32
+}
+
 struct FnDecl {
     name: str,
     param_start: i32,
     param_count: i32,
+    tparam_start: i32,
+    tparam_count: i32,
+    impl_type: str,
+    has_self: i32,
     ret_type: str,
     body_id: i32,
     is_pub: i32,
@@ -166,15 +200,26 @@ struct FnDecl {
     col: i32
 }
 
+struct MonoFnInst {
+    fn_idx: i32,
+    mangled: str,
+    targ_start: i32,
+    targ_count: i32
+}
+
 struct Program {
     imports: vec<str>,
+    c_includes: vec<str>,
     enums: vec<EnumDecl>,
     enum_variants: vec<str>,
     structs: vec<StructDecl>,
     struct_fields: vec<FieldDecl>,
     consts: vec<ConstDecl>,
+    extern_fns: vec<ExternFnDecl>,
     fns: vec<FnDecl>,
     fn_params: vec<ParamDecl>,
+    type_params: vec<str>,
+    match_arms: vec<MatchArmDecl>,
     nodes: vec<Node>,
     node_types: vec<str>,
     child_ids: vec<i32>,
@@ -183,7 +228,13 @@ struct Program {
     struct_map: map<str, i32>,
     enum_map: map<str, i32>,
     fn_map: map<str, i32>,
+    extern_map: map<str, i32>,
     const_map: map<str, i32>,
+    mono_structs: vec<str>,
+    mono_struct_seen: map<str, i32>,
+    mono_fns: vec<MonoFnInst>,
+    mono_fn_seen: map<str, i32>,
+    mono_targs: vec<str>,
     errors: vec<i32>
 }
 
@@ -192,13 +243,17 @@ fn program_new() -> Program {
     errs.push(0);
     return Program {
         imports: vec<str>(),
+        c_includes: vec<str>(),
         enums: vec<EnumDecl>(),
         enum_variants: vec<str>(),
         structs: vec<StructDecl>(),
         struct_fields: vec<FieldDecl>(),
         consts: vec<ConstDecl>(),
+        extern_fns: vec<ExternFnDecl>(),
         fns: vec<FnDecl>(),
         fn_params: vec<ParamDecl>(),
+        type_params: vec<str>(),
+        match_arms: vec<MatchArmDecl>(),
         nodes: vec<Node>(),
         node_types: vec<str>(),
         child_ids: vec<i32>(),
@@ -207,7 +262,13 @@ fn program_new() -> Program {
         struct_map: map<str, i32>(),
         enum_map: map<str, i32>(),
         fn_map: map<str, i32>(),
+        extern_map: map<str, i32>(),
         const_map: map<str, i32>(),
+        mono_structs: vec<str>(),
+        mono_struct_seen: map<str, i32>(),
+        mono_fns: vec<MonoFnInst>(),
+        mono_fn_seen: map<str, i32>(),
+        mono_targs: vec<str>(),
         errors: errs
     };
 }

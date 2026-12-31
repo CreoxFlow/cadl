@@ -1,10 +1,13 @@
 // ============================================================================
-// CADL v12 Phase 2C — Next-Gen sunlit_meadow Showcase (OpenGL 3.3 Core)
+// CADL v14D — Sunlit Meadow: Crystal Dash (Flagship Playable 3D Game in Pure CADL)
 // Features:
-//   * 12,000 hardware-instanced GPU-swaying grass blades + 320 wildflowers
-//   * Full 24h atmospheric sky + glowing sun + moon + twinkling starfield + clouds
-//   * Real-time 2048x2048 PCF shadow mapping + rolling meadow terrain + lanterns
-//   * Live sub-100ms hot-reloadable GLSL shaders AND struct-safe gameplay DLL!
+//   * Playable 3rd-person 3D controller (WASD move, SPACE jump, SHIFT dash, Q/E cam)
+//   * Terrain-following 3D physics, gravity, jump pads, solid tree collisions
+//   * 3 escalating hot-reloadable levels (Dawn Meadow -> Sunset Grove -> Starlight Storm)
+//   * Glowing energy crystals, combo multiplier, patrolling Shadow Wisps (dash to banish!)
+//   * 3D spatial audio (audio_listener + sfx_play3d + combo chimes + fanfare)
+//   * OpenGL 3.3 Core 2D HUD + live radar minimap + stamina bar + 12,000 grass blades
+//   * Live GLSL shader & gameplay DLL hot-reload (`cadlc watch --hot meadow_logic.cadl --host sunlit_meadow.cadl`)
 // ============================================================================
 import cadl_gfx as gfx;
 
@@ -27,37 +30,57 @@ struct TreeProp {
     scale: f32
 }
 
+struct Crystal {
+    x: f32,
+    y: f32,
+    z: f32,
+    phase: f32,
+    collected: bool
+}
+
+struct ShadowWisp {
+    home_x: f32,
+    home_z: f32,
+    x: f32,
+    y: f32,
+    z: f32,
+    orbit_r: f32,
+    phase: f32,
+    banished_timer: f32
+}
+
+struct JumpPad {
+    x: f32,
+    y: f32,
+    z: f32,
+    boost: f32
+}
+
 fn clamp01(v: f32) -> f32 {
     return clamp(v, 0.0, 1.0);
 }
 
 fn setup_24h_atmosphere(hour: f32) {
-    // Sun angle: 6:00 = sunrise (0 rad), 12:00 = noon (pi/2), 18:00 = sunset (pi), 0:00 = midnight (-pi/2)
     let ang = (hour - 6.0) * 0.26179938;
     let sx = cos(ang) * 0.88;
     let sy = sin(ang);
     let sz = -0.38;
 
-    // Smooth day / twilight / night weights
     let day_w = clamp01((sy + 0.08) * 2.2);
     let dusk_w = clamp01(1.0 - abs(sy) * 3.8) * clamp01((sy + 0.22) * 4.0);
 
-    // Zenith color: deep midnight indigo -> rich sky blue
     let zr = lerp(0.02, 0.14, day_w) + dusk_w * 0.18;
     let zg = lerp(0.04, 0.36, day_w) + dusk_w * 0.08;
     let zb = lerp(0.11, 0.78, day_w) - dusk_w * 0.10;
 
-    // Horizon color: cool moonlight slate -> warm rose-gold sunrise/sunset -> soft daylight cyan
     let hr = lerp(0.06, 0.62, day_w) + dusk_w * 0.38;
     let hg = lerp(0.09, 0.78, day_w) + dusk_w * 0.12;
     let hb = lerp(0.18, 0.94, day_w) - dusk_w * 0.32;
 
-    // Ground bounce
     let gr = lerp(0.03, 0.18, day_w);
     let gg = lerp(0.05, 0.24, day_w);
     let gb = lerp(0.07, 0.14, day_w);
 
-    // Active directional light: sun during day, cool silver moon at night!
     if sy >= -0.05 {
         let lr = lerp(1.0, 1.0, day_w);
         let lg = lerp(0.55, 0.96, day_w);
@@ -65,7 +88,6 @@ fn setup_24h_atmosphere(hour: f32) {
         let lint = lerp(0.75, 2.85, day_w);
         gfx.set_dir_light(-sx, -sy - 0.12, -sz, lr, lg, lb, lint, true);
     } else {
-        // Moon is opposite the sun
         let mx = -sx;
         let my = -sy;
         let mz = -sz;
@@ -75,8 +97,57 @@ fn setup_24h_atmosphere(hour: f32) {
     gfx.draw_sky_dome(zr, zg, zb, hr, hg, hb, gr, gg, gb, sx, sy, sz, lerp(0.35, 1.45, day_w));
 }
 
+fn spawn_level_crystals(level: i32, hill_amp: f32) -> vec<Crystal> {
+    let mut list: vec<Crystal> = vec<Crystal>();
+    let count: i32 = 8 + (level - 1) * 3;
+    let mut i: i32 = 0;
+    while i < count {
+        let fi = to_f32(i);
+        let ang = fi * (6.28318 / to_f32(count)) + to_f32(level) * 0.45;
+        let ring = 7.5 + to_f32(i % 3) * 5.8;
+        let cx = cos(ang) * ring;
+        let cz = sin(ang) * ring;
+        let mut hover: f32 = 1.15;
+        if i % 4 == 2 {
+            hover = 3.4; // High aerial crystal — jump or use a jump pad!
+        }
+        let cy = gfx.meadow_height(cx, cz, hill_amp) + hover;
+        list.push(Crystal { x: cx, y: cy, z: cz, phase: fi * 0.9, collected: false });
+        i = i + 1;
+    }
+    return list;
+}
+
+fn spawn_level_wisps(level: i32, hill_amp: f32) -> vec<ShadowWisp> {
+    let mut list: vec<ShadowWisp> = vec<ShadowWisp>();
+    let count: i32 = level * 2;
+    let mut i: i32 = 0;
+    while i < count {
+        let ang = to_f32(i) * (6.28318 / to_f32(count)) + 0.7;
+        let dist = 11.0 + to_f32(i % 2) * 6.5;
+        let hx = cos(ang) * dist;
+        let hz = sin(ang) * dist;
+        let hy = gfx.meadow_height(hx, hz, hill_amp) + 1.25;
+        list.push(ShadowWisp {
+            home_x: hx, home_z: hz,
+            x: hx, y: hy, z: hz,
+            orbit_r: 3.5 + to_f32(level) * 0.8,
+            phase: to_f32(i) * 1.3,
+            banished_timer: 0.0
+        });
+        i = i + 1;
+    }
+    return list;
+}
+
+fn play_fanfare() {
+    sfx_play(523.25, 0.11, 1, 28, 0.0);
+    sfx_play(659.25, 0.11, 1, 28, 0.0);
+    sfx_play(783.99, 0.16, 1, 32, 0.0);
+}
+
 fn main() {
-    let ok = gfx.init("CADL v12 — Next-Gen Sunlit Meadow (12,000+ Grass Blades | 24h Sky | Live Hot-Reload)", 1280, 720);
+    let ok = gfx.init("CADL v14D — Sunlit Meadow: Crystal Dash (Pure CADL 3D Game)", 1280, 720);
     if ok == 0 {
         println("Failed to initialize cadl-gfx OpenGL 3.3 Core window.");
         return;
@@ -92,7 +163,7 @@ fn main() {
     let pbr_sh = gfx.load_shader_files(f"{sh_dir}/meadow_pbr.vert", f"{sh_dir}/meadow_pbr.frag");
     if pbr_sh >= 0 { gfx.use_pbr_shader(pbr_sh); }
 
-    // Optional live hot-reloadable gameplay module (works standalone too!)
+    // Optional live hot-reloadable gameplay DLL (works standalone too!)
     let mut logic_path = "./libmeadow_logic.so";
     if file_exists("meadow_logic.dll") {
         logic_path = "meadow_logic.dll";
@@ -102,11 +173,11 @@ fn main() {
     if has_hot_logic {
         println(f"[sunlit_meadow] Live hot-logic connected ({logic_path}) — edit meadow_logic.cadl & save!");
     } else {
-        println("[sunlit_meadow] Running standalone (use `cadlc watch --hot meadow_logic.cadl --host sunlit_meadow.cadl` for live DLL reload)");
+        println("[sunlit_meadow] Playable 3D Demo ready! WASD=Move SPACE=Jump SHIFT=Dash Q/E=Cam C=Orbit R=Restart");
     }
-    let hot_st = hot_state_alloc(8);
+    let hot_st = hot_state_alloc(16);
 
-    // Build procedural OpenGL 3.3 Core VAO/VBO/EBO meshes
+    // Procedural OpenGL 3.3 Core VAO/VBO/EBO meshes
     let hill_amp: f32 = 2.6;
     let terrain_mesh = gfx.create_meadow_terrain(110.0, 96, hill_amp);
     let blade_mesh   = gfx.create_grass_blade(0.11, 0.72);
@@ -116,14 +187,18 @@ fn main() {
     let rock_mesh    = gfx.create_sphere(0.85, 8, 12);
     let lantern_mesh = gfx.create_sphere(0.24, 10, 14);
     let post_mesh    = gfx.create_cylinder(0.09, 2.1, 8);
+    let player_body  = gfx.create_cylinder(0.42, 1.15, 12);
+    let player_head  = gfx.create_sphere(0.36, 10, 14);
+    let crystal_mesh = gfx.create_cone(0.48, 1.15, 6);
+    let wisp_mesh    = gfx.create_sphere(0.55, 10, 14);
+    let pad_mesh     = gfx.create_cylinder(1.25, 0.22, 14);
 
-    // Generate 12,000 instanced grass blades distributed organically across the rolling meadow
+    // Generate 12,000 hardware-instanced grass blades
     rand_seed(2026);
     let grass_count: i32 = 12000;
     let mut grass: vec<GrassBlade> = vec<GrassBlade>();
     let mut i: i32 = 0;
     while i < grass_count {
-        // Golden-angle disk distribution for lush density near camera & smooth spread to hills
         let fi = to_f32(i) + 0.5;
         let radius = sqrt(fi / to_f32(grass_count)) * 34.0 + rand_float_range(-0.35, 0.35);
         let theta = fi * 2.3999632 + rand_float_range(-0.12, 0.12);
@@ -169,12 +244,12 @@ fn main() {
         fi2 = fi2 + 1;
     }
 
-    // Ring of 18 pine trees framing the sunlit meadow
+    // Ring of 18 pine trees (solid collision trunks!)
     let mut trees: vec<TreeProp> = vec<TreeProp>();
     let mut ti: i32 = 0;
     while ti < 18 {
         let tang = to_f32(ti) * 0.349065 + rand_float_range(-0.1, 0.1);
-        let trad = rand_float_range(21.0, 33.0);
+        let trad = rand_float_range(21.0, 32.0);
         let tx = cos(tang) * trad;
         let tz = sin(tang) * trad;
         let ty = gfx.meadow_height(tx, tz, hill_amp) - 0.15;
@@ -182,142 +257,567 @@ fn main() {
         ti = ti + 1;
     }
 
-    // 4 meadow lanterns around the central clearing
+    // 4 meadow lanterns + 4 golden jump pads
     let mut lantern_x: [f32; 4] = [ 5.5, -5.5,  5.5, -5.5];
     let mut lantern_z: [f32; 4] = [ 5.5,  5.5, -5.5, -5.5];
 
-    println("[sunlit_meadow] OpenGL 3.3 Core ready — 12,000 grass blades, 320 wildflowers, 24h sky, live hot-reload!");
-    println("[sunlit_meadow] Tip: edit shaders/sky.frag or shaders/meadow_pbr.frag while running for instant GPU swap!");
+    let mut pads: vec<JumpPad> = vec<JumpPad>();
+    pads.push(JumpPad { x:  9.5, y: gfx.meadow_height( 9.5,  0.0, hill_amp) + 0.08, z:  0.0, boost: 17.5 });
+    pads.push(JumpPad { x: -9.5, y: gfx.meadow_height(-9.5,  0.0, hill_amp) + 0.08, z:  0.0, boost: 17.5 });
+    pads.push(JumpPad { x:  0.0, y: gfx.meadow_height( 0.0,  9.5, hill_amp) + 0.08, z:  9.5, boost: 17.5 });
+    pads.push(JumpPad { x:  0.0, y: gfx.meadow_height( 0.0, -9.5, hill_amp) + 0.08, z: -9.5, boost: 17.5 });
 
-    let mut day_hour: f32 = 7.5;
+    // Game state
+    let mut level: i32 = 1;
+    let mut score: i32 = 0;
+    let mut combo: i32 = 0;
+    let mut combo_timer: f32 = 0.0;
+    let mut hp: i32 = 3;
+    let mut level_timer: f32 = 60.0;
+    let mut game_state: i32 = 0; // 0=playing, 1=victory, 2=gameover
+    let mut hurt_invuln: f32 = 0.0;
+    let mut banner_timer: f32 = 2.5;
+    let mut banner_msg: str = "LEVEL 1: MORNING MEADOW";
+
+    let mut px: f32 = 0.0;
+    let mut pz: f32 = 2.0;
+    let mut py: f32 = gfx.meadow_height(px, pz, hill_amp);
+    let mut vx: f32 = 0.0;
+    let mut vy: f32 = 0.0;
+    let mut vz: f32 = 0.0;
+    let mut player_yaw: f32 = 0.0;
+    let mut grounded: bool = true;
+    let mut stamina: f32 = 1.0;
+    let mut dash_timer: f32 = 0.0;
+    let mut prev_space: bool = false;
+    let mut prev_c: bool = false;
+    let mut prev_r: bool = false;
+    let mut orbit_mode: bool = false;
+
+    let mut crystals: vec<Crystal> = spawn_level_crystals(level, hill_amp);
+    let mut wisps: vec<ShadowWisp> = spawn_level_wisps(level, hill_amp);
+    let mut collected_count: i32 = 0;
+
+    // Atmosphere & hot-reloadable physics defaults
+    let mut day_hour: f32 = 8.0;
     let mut sim_time: f32 = 0.0;
     let mut wind: f32 = 0.34;
-    let mut cam_angle: f32 = 0.4;
-    let mut cam_radius: f32 = 17.5;
-    let mut cam_height: f32 = 4.8;
+    let mut cam_yaw: f32 = 0.0;
+    let mut orbit_angle: f32 = 0.4;
+    let mut move_speed: f32 = 9.5;
+    let mut dash_speed: f32 = 22.0;
+    let mut jump_vel: f32 = 10.8;
+    let mut gravity: f32 = 25.0;
+    let mut wisp_speed: f32 = 4.6;
+
     let mut last_t = clock_ms();
-    let mut frame: i32 = 0;
 
     while gfx.poll_events() {
         let now_t = clock_ms();
         let mut dt = to_f32((now_t - last_t) * 0.001);
         last_t = now_t;
-        if dt <= 0.0 || dt > 0.1 { dt = 0.0166; }
+        if dt <= 0.0 || dt > 0.08 { dt = 0.0166; }
 
-        // 1. Sub-100ms live GLSL shader hot-reload (sky + meadow PBR)
+        // 1. Live GLSL shader hot-reload
         let sh_swapped = gfx.hot_reload_all_shaders();
         if sh_swapped > 0 {
             println(f"[sunlit_meadow] Live-reloaded {sh_swapped} shader(s)!");
         }
 
-        // 2. Optional live struct-safe gameplay DLL hot-reload
+        // 2. Live struct-safe gameplay DLL hot-reload
         if has_hot_logic {
             let reloaded = hot_reload(logic_lib);
             hot_call_state(logic_lib, "meadow_step", hot_st, dt);
             if reloaded {
-                let w_now = hot_state_get_field_f32(hot_st, "wind_strength");
-                let ds_now = hot_state_get_field_f32(hot_st, "day_speed");
-                println(f"[sunlit_meadow] Hot-reloaded meadow_logic v{hot_version(logic_lib)} (wind={w_now:.2f}, day_speed={ds_now:.2f}, schema v{hot_state_version(hot_st)})");
+                println(f"[sunlit_meadow] Hot-reloaded meadow_logic v{hot_version(logic_lib)}!");
             }
-            day_hour   = hot_state_get_field_f32(hot_st, "day_hour");
             sim_time   = hot_state_get_field_f32(hot_st, "sim_time");
             wind       = hot_state_get_field_f32(hot_st, "wind_strength");
-            cam_angle  = hot_state_get_field_f32(hot_st, "cam_angle");
-            cam_radius = hot_state_get_field_f32(hot_st, "cam_radius");
-            cam_height = hot_state_get_field_f32(hot_st, "cam_height");
+            orbit_angle = hot_state_get_field_f32(hot_st, "cam_angle");
+            let hs_ms = hot_state_get_field_f32(hot_st, "move_speed");
+            let hs_ds = hot_state_get_field_f32(hot_st, "dash_speed");
+            let hs_jv = hot_state_get_field_f32(hot_st, "jump_vel");
+            let hs_gr = hot_state_get_field_f32(hot_st, "gravity");
+            let hs_ws = hot_state_get_field_f32(hot_st, "wisp_speed");
+            if hs_ms > 0.1 { move_speed = hs_ms; }
+            if hs_ds > 0.1 { dash_speed = hs_ds; }
+            if hs_jv > 0.1 { jump_vel   = hs_jv; }
+            if hs_gr > 0.1 { gravity    = hs_gr; }
+            if hs_ws > 0.1 { wisp_speed = hs_ws; }
         } else {
             sim_time = sim_time + dt;
-            day_hour = day_hour + dt * 0.45;
-            if day_hour >= 24.0 { day_hour = day_hour - 24.0; }
-            cam_angle = cam_angle + dt * 0.14;
+            orbit_angle = orbit_angle + dt * 0.18;
+        }
+        day_hour = day_hour + dt * 0.18;
+        if day_hour >= 24.0 { day_hour = day_hour - 24.0; }
+
+        // Level quick-switch (1, 2, 3) and Restart (R)
+        let r_now = gfx.key_down(82); // 'R'
+        let c_now = gfx.key_down(67); // 'C'
+        if c_now && !prev_c { orbit_mode = !orbit_mode; }
+        prev_c = c_now;
+
+        let mut want_reset_level: i32 = 0;
+        if r_now && !prev_r { want_reset_level = 1; score = 0; hp = 3; }
+        if gfx.key_down(49) { want_reset_level = 1; } // '1'
+        if gfx.key_down(50) { want_reset_level = 2; } // '2'
+        if gfx.key_down(51) { want_reset_level = 3; } // '3'
+        prev_r = r_now;
+
+        if want_reset_level > 0 {
+            level = want_reset_level;
+            game_state = 0;
+            if hp <= 0 { hp = 3; score = 0; }
+            combo = 0;
+            combo_timer = 0.0;
+            hurt_invuln = 0.0;
+            stamina = 1.0;
+            dash_timer = 0.0;
+            px = 0.0; pz = 2.0;
+            py = gfx.meadow_height(px, pz, hill_amp);
+            vx = 0.0; vy = 0.0; vz = 0.0;
+            crystals = spawn_level_crystals(level, hill_amp);
+            wisps = spawn_level_wisps(level, hill_amp);
+            collected_count = 0;
+            level_timer = 65.0 - to_f32(level - 1) * 5.0;
+            if level == 1 { day_hour = 8.0; wind = 0.34; banner_msg = "LEVEL 1: MORNING MEADOW"; }
+            if level == 2 { day_hour = 17.4; wind = 0.55; banner_msg = "LEVEL 2: GOLDEN GROVE"; }
+            if level == 3 { day_hour = 22.5; wind = 0.85; banner_msg = "LEVEL 3: STARLIGHT STORM"; }
+            banner_timer = 2.5;
+            sfx_play(440.0, 0.08, 1, 24, 0.0);
         }
 
-        // 3. Camera & environment uniforms
-        let ex = cos(cam_angle) * cam_radius;
-        let ez = sin(cam_angle) * cam_radius;
-        let ey = gfx.meadow_height(ex, ez, hill_amp) + cam_height;
-        gfx.set_camera(ex, ey, ez, 0.0, 1.4, 0.0, 56.0);
+        // 3. Player Input, 3D Physics, Dash & Collisions
+        if game_state == 0 {
+            level_timer = level_timer - dt;
+            if level_timer <= 0.0 {
+                level_timer = 0.0;
+                game_state = 2;
+                sfx_play(160.0, 0.30, 2, 35, 0.0);
+            }
+            if combo_timer > 0.0 {
+                combo_timer = combo_timer - dt;
+                if combo_timer <= 0.0 { combo = 0; }
+            }
+            if hurt_invuln > 0.0 { hurt_invuln = hurt_invuln - dt; }
+            if banner_timer > 0.0 { banner_timer = banner_timer - dt; }
+
+            // Camera rotation (Q/E)
+            if gfx.key_down(81) { cam_yaw = cam_yaw - 2.1 * dt; } // Q
+            if gfx.key_down(69) { cam_yaw = cam_yaw + 2.1 * dt; } // E
+
+            // Movement axes relative to camera yaw
+            let fwd_x = -sin(cam_yaw);
+            let fwd_z = -cos(cam_yaw);
+            let right_x = cos(cam_yaw);
+            let right_z = -sin(cam_yaw);
+
+            let mut in_f: f32 = 0.0;
+            let mut in_r: f32 = 0.0;
+            if gfx.key_down(87) || gfx.key_down(38) { in_f = in_f + 1.0; } // W / Up
+            if gfx.key_down(83) || gfx.key_down(40) { in_f = in_f - 1.0; } // S / Down
+            if gfx.key_down(68) || gfx.key_down(39) { in_r = in_r + 1.0; } // D / Right
+            if gfx.key_down(65) || gfx.key_down(37) { in_r = in_r - 1.0; } // A / Left
+
+            let mut mx = fwd_x * in_f + right_x * in_r;
+            let mut mz = fwd_z * in_f + right_z * in_r;
+            let mlen = sqrt(mx * mx + mz * mz);
+            if mlen > 0.01 {
+                mx = mx / mlen;
+                mz = mz / mlen;
+                player_yaw = atan2(mx, mz);
+            }
+
+            // Dash (SHIFT = VK 16)
+            if gfx.key_down(16) && stamina >= 0.35 && dash_timer <= 0.0 && mlen > 0.01 {
+                dash_timer = 0.24;
+                stamina = stamina - 0.35;
+                sfx_play(310.0, 0.12, 3, 28, 0.0);
+            }
+            if dash_timer > 0.0 {
+                dash_timer = dash_timer - dt;
+            } else {
+                stamina = clamp01(stamina + dt * 0.28);
+            }
+
+            let mut cur_speed: f32 = move_speed;
+            if dash_timer > 0.0 { cur_speed = dash_speed; }
+            let target_vx = mx * cur_speed;
+            let target_vz = mz * cur_speed;
+            let mut accel: f32 = 5.0;
+            if grounded { accel = 12.0; }
+            vx = lerp(vx, target_vx, clamp01(accel * dt));
+            vz = lerp(vz, target_vz, clamp01(accel * dt));
+
+            // Jump (SPACE = VK 32)
+            let space_now = gfx.key_down(32);
+            if space_now && !prev_space && grounded {
+                vy = jump_vel;
+                grounded = false;
+                sfx_play(380.0, 0.09, 1, 24, 0.0);
+            }
+            prev_space = space_now;
+
+            // Integrate velocity + gravity
+            vy = vy - gravity * dt;
+            px = px + vx * dt;
+            pz = pz + vz * dt;
+            py = py + vy * dt;
+
+            // Arena radius boundary (stay inside the pine forest ring!)
+            let p_dist = sqrt(px * px + pz * pz);
+            if p_dist > 31.0 {
+                px = (px / p_dist) * 31.0;
+                pz = (pz / p_dist) * 31.0;
+            }
+
+            // Solid cylinder collision with all 18 pine tree trunks
+            let mut tc: i32 = 0;
+            while tc < trees.len {
+                let tr = trees[tc];
+                let dx = px - tr.x;
+                let dz = pz - tr.z;
+                let d2 = dx * dx + dz * dz;
+                let min_r = 0.95 * tr.scale;
+                if d2 < min_r * min_r && d2 > 0.0001 {
+                    let d = sqrt(d2);
+                    px = tr.x + (dx / d) * min_r;
+                    pz = tr.z + (dz / d) * min_r;
+                }
+                tc = tc + 1;
+            }
+
+            // Terrain ground snap
+            let ground_y = gfx.meadow_height(px, pz, hill_amp);
+            if py <= ground_y {
+                py = ground_y;
+                vy = 0.0;
+                grounded = true;
+            } else {
+                grounded = false;
+            }
+
+            // Jump pads!
+            let mut jp: i32 = 0;
+            while jp < pads.len {
+                let pad = pads[jp];
+                let dx = px - pad.x;
+                let dz = pz - pad.z;
+                if dx * dx + dz * dz < 1.9 && abs(py - pad.y) < 1.2 {
+                    vy = pad.boost;
+                    grounded = false;
+                    sfx_play3d(580.0, 0.16, 1, 35, pad.x, pad.y, pad.z, 25.0, 0.0);
+                }
+                jp = jp + 1;
+            }
+
+            // Update 3D spatial audio listener
+            audio_listener(px, py + 1.2, pz, fwd_x, 0.0, fwd_z);
+
+            // Crystal collection & combo scoring
+            let mut ci: i32 = 0;
+            while ci < crystals.len {
+                let cr = crystals[ci];
+                if !cr.collected {
+                    let dx = px - cr.x;
+                    let dy = (py + 0.9) - cr.y;
+                    let dz = pz - cr.z;
+                    if dx * dx + dy * dy + dz * dz < 2.25 {
+                        crystals[ci].collected = true;
+                        collected_count = collected_count + 1;
+                        combo = combo + 1;
+                        combo_timer = 4.5;
+                        score = score + 100 * combo;
+                        let pitch = 480.0 + to_f32(combo) * 65.0;
+                        sfx_play3d(pitch, 0.11, 1, 34, cr.x, cr.y, cr.z, 28.0, 0.0);
+                    }
+                }
+                ci = ci + 1;
+            }
+
+            // Shadow Wisps patrol, chase, banish-on-dash, or damage player
+            let mut wi: i32 = 0;
+            while wi < wisps.len {
+                let mut w = wisps[wi];
+                if w.banished_timer > 0.0 {
+                    w.banished_timer = w.banished_timer - dt;
+                    wisps[wi] = w;
+                } else {
+                    let ang = sim_time * (1.0 + to_f32(level) * 0.22) + w.phase;
+                    let mut tx = w.home_x + cos(ang) * w.orbit_r;
+                    let mut tz = w.home_z + sin(ang) * w.orbit_r;
+                    // Gently chase player if within 9 units
+                    let pdx = px - w.x;
+                    let pdz = pz - w.z;
+                    let pd = sqrt(pdx * pdx + pdz * pdz);
+                    if pd < 9.5 && pd > 0.01 {
+                        tx = px;
+                        tz = pz;
+                    }
+                    let ddx = tx - w.x;
+                    let ddz = tz - w.z;
+                    let dd = sqrt(ddx * ddx + ddz * ddz);
+                    if dd > 0.05 {
+                        let step = wisp_speed * (1.0 + to_f32(level - 1) * 0.18) * dt;
+                        w.x = w.x + (ddx / dd) * step;
+                        w.z = w.z + (ddz / dd) * step;
+                    }
+                    w.y = gfx.meadow_height(w.x, w.z, hill_amp) + 1.25 + sin(sim_time * 4.0 + w.phase) * 0.35;
+
+                    let hdx = px - w.x;
+                    let hdy = (py + 0.85) - w.y;
+                    let hdz = pz - w.z;
+                    if hdx * hdx + hdy * hdy + hdz * hdz < 1.55 {
+                        if dash_timer > 0.0 {
+                            // Banished Shadow Wisp with Crystal Dash!
+                            w.banished_timer = 7.0;
+                            score = score + 250;
+                            stamina = clamp01(stamina + 0.4);
+                            sfx_play3d(720.0, 0.14, 1, 36, w.x, w.y, w.z, 25.0, 0.0);
+                        } else if hurt_invuln <= 0.0 {
+                            hp = hp - 1;
+                            combo = 0;
+                            hurt_invuln = 1.6;
+                            vy = 7.5;
+                            if pd > 0.01 {
+                                vx = (pdx / pd) * 14.0;
+                                vz = (pdz / pd) * 14.0;
+                            }
+                            sfx_play(150.0, 0.22, 2, 38, 0.0);
+                            if hp <= 0 {
+                                game_state = 2;
+                            }
+                        }
+                    }
+                    wisps[wi] = w;
+                }
+                wi = wi + 1;
+            }
+
+            // Check Level Clear!
+            if collected_count >= crystals.len {
+                score = score + to_i32(level_timer) * 10;
+                play_fanfare();
+                if level < 3 {
+                    level = level + 1;
+                    crystals = spawn_level_crystals(level, hill_amp);
+                    wisps = spawn_level_wisps(level, hill_amp);
+                    collected_count = 0;
+                    level_timer = 65.0 - to_f32(level - 1) * 5.0;
+                    hp = 3;
+                    stamina = 1.0;
+                    if level == 2 { day_hour = 17.4; wind = 0.55; banner_msg = "LEVEL 2: GOLDEN GROVE"; }
+                    if level == 3 { day_hour = 22.5; wind = 0.85; banner_msg = "LEVEL 3: STARLIGHT STORM"; }
+                    banner_timer = 3.0;
+                } else {
+                    game_state = 1; // VICTORY!
+                }
+            }
+        }
+
+        // 4. Camera setup (3rd-person follow OR showcase orbit)
+        if orbit_mode {
+            let ex = cos(orbit_angle) * 18.0;
+            let ez = sin(orbit_angle) * 18.0;
+            let ey = gfx.meadow_height(ex, ez, hill_amp) + 5.2;
+            gfx.set_camera(ex, ey, ez, px, py + 1.2, pz, 56.0);
+        } else {
+            let cam_dist: f32 = 8.8;
+            let ex = px + sin(cam_yaw) * cam_dist;
+            let ez = pz + cos(cam_yaw) * cam_dist;
+            let ground_cam = gfx.meadow_height(ex, ez, hill_amp) + 1.2;
+            let mut ey = py + 4.0;
+            if ey < ground_cam { ey = ground_cam; }
+            gfx.set_camera(ex, ey, ez, px, py + 1.25, pz, 58.0);
+        }
         gfx.set_env(sim_time, wind, day_hour);
 
-        // Compute sun elevation for lantern auto-glow at dusk/night
         let sun_y = sin((day_hour - 6.0) * 0.26179938);
         let lantern_glow = clamp01((-sun_y + 0.15) * 2.5) * 2.4;
 
-        // 4. Begin frame + update 24h sun/moon directional light + sky dome
+        // 5. Render Frame (Sky + 2048x2048 Shadows + Terrain + 12,000 Grass + Game Entities)
         gfx.begin_frame(0.05, 0.08, 0.14);
         setup_24h_atmosphere(day_hour);
 
-        // 5. Real-Time 2048x2048 PCF Shadow Pass (terrain + pine trees)
         gfx.begin_shadow_pass();
-        gfx.draw_mesh(terrain_mesh, 0.0, 0.0, 0.0, 0.0, 1.0, 0.26, 0.42, 0.18, 0.0, 0.92);
-        let mut t_idx: i32 = 0;
-        while t_idx < len(trees) {
-            let tr = trees[t_idx];
-            gfx.draw_mesh(trunk_mesh, tr.x, tr.y, tr.z, 0.0, tr.scale, 0.34, 0.22, 0.13, 0.0, 0.9);
-            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 1.8 * tr.scale, tr.z, 0.0, tr.scale * 1.15, 0.11, 0.30, 0.15, 0.0, 0.82);
-            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 3.4 * tr.scale, tr.z, 0.5, tr.scale * 0.85, 0.13, 0.34, 0.17, 0.0, 0.80);
-            t_idx = t_idx + 1;
+        gfx.draw_mesh(terrain_mesh, 0.0, 0.0, 0.0, 0.0, 1.0, 0.19, 0.42, 0.14, 0.0, 0.92);
+        gfx.draw_mesh(player_body, px, py + 0.02, pz, player_yaw, 1.0, 0.18, 0.78, 0.95, 0.2, 0.35);
+        let mut st: i32 = 0;
+        while st < trees.len {
+            let tr = trees[st];
+            gfx.draw_mesh(trunk_mesh, tr.x, tr.y + 1.3 * tr.scale, tr.z, 0.0, tr.scale, 0.36, 0.22, 0.12, 0.0, 0.92);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 3.4 * tr.scale, tr.z, 0.0, tr.scale, 0.10, 0.34, 0.14, 0.0, 0.85);
+            st = st + 1;
         }
         gfx.end_shadow_pass();
 
-        // Rolling Meadow Terrain
-        gfx.draw_mesh(terrain_mesh, 0.0, 0.0, 0.0, 0.0, 1.0, 0.24, 0.40, 0.16, 0.0, 0.94);
+        // Main Pass: Terrain
+        gfx.draw_mesh(terrain_mesh, 0.0, 0.0, 0.0, 0.0, 1.0, 0.18, 0.40, 0.13, 0.0, 0.94);
 
-        // Pine Trees (trunks + 3-tier conifer cones)
-        t_idx = 0;
-        while t_idx < len(trees) {
-            let tr = trees[t_idx];
-            gfx.draw_mesh(trunk_mesh,  tr.x, tr.y, tr.z, 0.0, tr.scale, 0.34, 0.22, 0.13, 0.0, 0.92);
-            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 1.6 * tr.scale, tr.z, 0.0, tr.scale * 1.15, 0.10, 0.28, 0.14, 0.0, 0.85);
-            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 3.1 * tr.scale, tr.z, 0.7, tr.scale * 0.88, 0.12, 0.33, 0.16, 0.0, 0.82);
-            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 4.4 * tr.scale, tr.z, 1.4, tr.scale * 0.58, 0.15, 0.38, 0.18, 0.0, 0.80);
-            t_idx = t_idx + 1;
+        // Hardware-instanced grass + wildflowers
+        gfx.set_cull_face(false);
+        gfx.instance_begin(blade_mesh);
+        let mut gi: i32 = 0;
+        while gi < grass.len {
+            let g = grass[gi];
+            gfx.instance_push(g.x, g.y, g.z, g.rot, g.sx, g.sy, 1.0, g.r, g.g, g.b);
+            gi = gi + 1;
         }
+        gfx.instance_flush(1.0, 1.0, 1.0, 0.0, 0.72);
 
-        // Mossy meadow boulders
-        gfx.draw_mesh_ex(rock_mesh, -7.2, gfx.meadow_height(-7.2, 3.1, hill_amp) + 0.3, 3.1, 0.4, 1.5, 0.9, 1.2, 0.42, 0.45, 0.44, 0.05, 0.88, 0.0);
-        gfx.draw_mesh_ex(rock_mesh,  8.4, gfx.meadow_height( 8.4,-4.2, hill_amp) + 0.2, -4.2, 1.2, 1.2, 0.75, 1.4, 0.38, 0.42, 0.40, 0.05, 0.90, 0.0);
+        gfx.instance_begin(flower_mesh);
+        let mut fli: i32 = 0;
+        while fli < flowers.len {
+            let fl = flowers[fli];
+            gfx.instance_push(fl.x, fl.y, fl.z, fl.rot, fl.sx, fl.sy, 1.0, fl.r, fl.g, fl.b);
+            fli = fli + 1;
+        }
+        gfx.instance_flush(1.0, 1.0, 1.0, 0.0, 0.55);
+        gfx.set_cull_face(true);
 
-        // Meadow Lantern Posts (warm golden glow ramps up automatically at sunset & night!)
+        // Pine trees & boulders
+        let mut tr_i: i32 = 0;
+        while tr_i < trees.len {
+            let tr = trees[tr_i];
+            gfx.draw_mesh(trunk_mesh, tr.x, tr.y + 1.3 * tr.scale, tr.z, 0.0, tr.scale, 0.38, 0.23, 0.13, 0.0, 0.92);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 3.2 * tr.scale, tr.z, 0.0, tr.scale, 0.11, 0.36, 0.15, 0.0, 0.84);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 4.4 * tr.scale, tr.z, 0.5, tr.scale * 0.72, 0.14, 0.42, 0.18, 0.0, 0.82);
+            tr_i = tr_i + 1;
+        }
+        gfx.draw_mesh_ex(rock_mesh, -3.2, gfx.meadow_height(-3.2, -2.5, hill_amp) + 0.35, -2.5, 0.4, 1.35, 0.75, 1.1, 0.44, 0.45, 0.48, 0.05, 0.88, 0.0);
+        gfx.draw_mesh_ex(rock_mesh,  4.1, gfx.meadow_height( 4.1,  3.2, hill_amp) + 0.25,  3.2, 1.1, 0.95, 0.65, 1.2, 0.40, 0.42, 0.44, 0.05, 0.88, 0.0);
+
+        // Lanterns
         let mut li: i32 = 0;
         while li < 4 {
             let lx = lantern_x[li];
             let lz = lantern_z[li];
             let ly = gfx.meadow_height(lx, lz, hill_amp);
-            gfx.draw_mesh(post_mesh, lx, ly, lz, 0.0, 1.0, 0.26, 0.24, 0.22, 0.25, 0.75);
-            gfx.draw_mesh_ex(lantern_mesh, lx, ly + 2.22, lz, 0.0, 1.0, 1.0, 1.0, 1.0, 0.76, 0.34, 0.0, 0.25, lantern_glow);
+            gfx.draw_mesh(post_mesh, lx, ly, lz, 0.0, 1.0, 0.26, 0.17, 0.10, 0.08, 0.85);
+            gfx.draw_mesh_ex(lantern_mesh, lx, ly + 2.22, lz, 0.0, 1.0, 1.0, 1.0, 1.0, 0.78, 0.32, 0.0, 0.25, lantern_glow);
             li = li + 1;
         }
 
-        // 6. 12,000 Hardware-Instanced Swaying Grass Blades (1 single GPU draw call, double-sided!)
-        gfx.set_cull_face(false);
-        gfx.instance_begin(blade_mesh);
-        let mut gi: i32 = 0;
-        while gi < len(grass) {
-            let g = grass[gi];
-            gfx.instance_push(g.x, g.y, g.z, g.rot, g.sx, g.sy, g.sx, g.r, g.g, g.b);
-            gi = gi + 1;
+        // Golden Jump Pads
+        let mut jpi: i32 = 0;
+        while jpi < pads.len {
+            let pad = pads[jpi];
+            let pulse = 0.9 + 0.4 * sin(sim_time * 5.0);
+            gfx.draw_mesh_ex(pad_mesh, pad.x, pad.y, pad.z, sim_time, 1.0, 1.0, 1.0, 1.0, 0.78, 0.18, 0.4, 0.2, pulse);
+            jpi = jpi + 1;
         }
-        gfx.instance_flush(1.0, 1.0, 1.0, 0.0, 0.68);
 
-        // 320 Instanced Meadow Wildflowers (1 single GPU draw call)
-        gfx.instance_begin(flower_mesh);
-        let mut fwi: i32 = 0;
-        while fwi < len(flowers) {
-            let fl = flowers[fwi];
-            gfx.instance_push(fl.x, fl.y, fl.z, fl.rot, fl.sx, fl.sy, fl.sx, fl.r, fl.g, fl.b);
-            fwi = fwi + 1;
+        // Floating Energy Crystals
+        let mut ci2: i32 = 0;
+        while ci2 < crystals.len {
+            let cr = crystals[ci2];
+            if !cr.collected {
+                let bob = sin(sim_time * 3.5 + cr.phase) * 0.28;
+                gfx.draw_mesh_ex(crystal_mesh, cr.x, cr.y + bob, cr.z, sim_time * 2.4 + cr.phase, 0.85, 1.15, 0.85, 0.15, 0.92, 1.0, 0.25, 0.15, 1.85);
+            }
+            ci2 = ci2 + 1;
         }
-        gfx.instance_flush(1.0, 1.0, 1.0, 0.0, 0.52);
-        gfx.set_cull_face(true);
+
+        // Patrolling Shadow Wisps
+        let mut wi2: i32 = 0;
+        while wi2 < wisps.len {
+            let w = wisps[wi2];
+            if w.banished_timer <= 0.0 {
+                gfx.draw_mesh_ex(wisp_mesh, w.x, w.y, w.z, sim_time * 3.0, 1.0, 1.0, 1.0, 0.95, 0.16, 0.38, 0.1, 0.2, 2.2);
+            }
+            wi2 = wi2 + 1;
+        }
+
+        // Playable Character (glows bright gold/cyan while dashing, blinks when invulnerable)
+        let mut pr: f32 = 0.16;
+        let mut pg: f32 = 0.82;
+        let mut pb: f32 = 0.98;
+        let mut pem: f32 = 0.35;
+        if dash_timer > 0.0 {
+            pr = 1.0; pg = 0.86; pb = 0.22; pem = 2.4;
+        } else if hurt_invuln > 0.0 {
+            pr = 1.0; pg = 0.28; pb = 0.28; pem = 1.2;
+        }
+        let mut run_bob: f32 = 0.0;
+        if grounded && (abs(vx) + abs(vz) > 1.0) { run_bob = abs(sin(sim_time * 13.0)) * 0.12; }
+        gfx.draw_mesh_ex(player_body, px, py + 0.02 + run_bob, pz, player_yaw, 1.0, 1.0, 1.0, pr, pg, pb, 0.2, 0.3, pem);
+        gfx.draw_mesh_ex(player_head, px, py + 1.42 + run_bob, pz, player_yaw, 1.0, 1.0, 1.0, 0.98, 0.94, 0.86, 0.1, 0.35, pem * 0.5);
+
+        // 6. OpenGL 3.3 Core 2D HUD + Live Radar Minimap
+        gfx.hud_rect(18.0, 18.0, 376.0, 144.0, 0.04, 0.07, 0.12, 0.78);
+        gfx.hud_text(32.0, 30.0, 2.2, 0.20, 0.92, 1.0, f"SUNLIT MEADOW  LVL {level}/3");
+        gfx.hud_text(32.0, 56.0, 2.0, 1.0, 0.90, 0.35, f"SCORE: {score}");
+        gfx.hud_text(32.0, 80.0, 2.0, 0.85, 0.95, 1.0, f"CRYSTALS: {collected_count}/{crystals.len}  TIME: {to_i32(level_timer)}");
+        gfx.hud_text(32.0, 104.0, 2.0, 1.0, 0.42, 0.48, f"HP: {hp}/3   COMBO: X{combo}");
+        gfx.hud_text(32.0, 130.0, 1.8, 0.55, 0.88, 1.0, "DASH");
+        gfx.hud_bar(92.0, 130.0, 284.0, 14.0, stamina, 0.15, 0.88, 1.0);
+
+        // Top-right Live Radar Minimap
+        let mm_x: f32 = 1104.0;
+        let mm_y: f32 = 18.0;
+        let mm_s: f32 = 156.0;
+        let mm_cx = mm_x + mm_s * 0.5;
+        let mm_cy = mm_y + mm_s * 0.5;
+        gfx.hud_rect(mm_x, mm_y, mm_s, mm_s, 0.04, 0.07, 0.12, 0.75);
+        gfx.hud_text(mm_x + 42.0, mm_y + 6.0, 1.6, 0.60, 0.80, 0.95, "RADAR");
+        // Jump pads (gold)
+        let mut mj: i32 = 0;
+        while mj < pads.len {
+            let bx = mm_cx + clamp(pads[mj].x / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+            let by = mm_cy + clamp(pads[mj].z / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+            gfx.hud_rect(bx - 2.5, by - 2.5, 5.0, 5.0, 1.0, 0.82, 0.22, 0.95);
+            mj = mj + 1;
+        }
+        // Crystals (cyan)
+        let mut mc: i32 = 0;
+        while mc < crystals.len {
+            if !crystals[mc].collected {
+                let bx = mm_cx + clamp(crystals[mc].x / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+                let by = mm_cy + clamp(crystals[mc].z / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+                gfx.hud_rect(bx - 3.0, by - 3.0, 6.0, 6.0, 0.15, 0.95, 1.0, 1.0);
+            }
+            mc = mc + 1;
+        }
+        // Shadow Wisps (red)
+        let mut mw: i32 = 0;
+        while mw < wisps.len {
+            if wisps[mw].banished_timer <= 0.0 {
+                let bx = mm_cx + clamp(wisps[mw].x / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+                let by = mm_cy + clamp(wisps[mw].z / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+                gfx.hud_rect(bx - 3.5, by - 3.5, 7.0, 7.0, 1.0, 0.22, 0.35, 1.0);
+            }
+            mw = mw + 1;
+        }
+        // Player dot (white)
+        let pbx = mm_cx + clamp(px / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+        let pby = mm_cy + clamp(pz / 34.0, -0.9, 0.9) * (mm_s * 0.44);
+        gfx.hud_rect(pbx - 4.0, pby - 4.0, 8.0, 8.0, 1.0, 1.0, 1.0, 1.0);
+
+        // Level Banner / Victory / Game Over Overlays
+        if banner_timer > 0.0 && game_state == 0 {
+            gfx.hud_rect(380.0, 82.0, 520.0, 48.0, 0.04, 0.08, 0.14, 0.78);
+            gfx.hud_text(418.0, 96.0, 3.0, 1.0, 0.88, 0.35, banner_msg);
+        }
+        if game_state == 1 {
+            gfx.hud_rect(340.0, 260.0, 600.0, 160.0, 0.04, 0.10, 0.14, 0.88);
+            gfx.hud_text(455.0, 290.0, 4.2, 0.25, 1.0, 0.65, "VICTORY!");
+            gfx.hud_text(445.0, 345.0, 2.8, 1.0, 0.90, 0.35, f"FINAL SCORE: {score}");
+            gfx.hud_text(455.0, 385.0, 2.2, 0.85, 0.92, 1.0, "PRESS R TO PLAY AGAIN");
+        }
+        if game_state == 2 {
+            gfx.hud_rect(340.0, 260.0, 600.0, 160.0, 0.14, 0.04, 0.06, 0.88);
+            gfx.hud_text(440.0, 290.0, 4.2, 1.0, 0.32, 0.38, "GAME OVER");
+            gfx.hud_text(455.0, 345.0, 2.8, 1.0, 0.90, 0.35, f"FINAL SCORE: {score}");
+            gfx.hud_text(460.0, 385.0, 2.2, 0.85, 0.92, 1.0, "PRESS R TO RESTART");
+        }
+
+        // Bottom Controls Bar
+        gfx.hud_rect(18.0, 672.0, 1244.0, 32.0, 0.04, 0.07, 0.12, 0.78);
+        gfx.hud_text(32.0, 682.0, 1.7, 0.86, 0.92, 0.98, "WASD MOVE   SPACE JUMP   SHIFT DASH (BANISH WISPS!)   Q/E CAM   1-3 LEVEL   C ORBIT   R RESTART");
 
         gfx.end_frame();
-        frame = frame + 1;
     }
 
-    grass.free();
-    flowers.free();
-    trees.free();
     if has_hot_logic { hot_close(logic_lib); }
     hot_state_free(hot_st);
     gfx.shutdown();

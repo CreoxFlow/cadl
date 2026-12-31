@@ -73,6 +73,13 @@ fn main() {
     assert(gfx.stats_total_instances() >= 12000, "total instances >= 12,000");
     assert(gfx.stats_instanced_draw_calls() >= 1, "instanced draw calls >= 1");
 
+    // v14D headless input & OpenGL 3.3 Core HUD smoke checks
+    assert(!gfx.key_down(87), "W key starts unpressed in headless mode");
+    gfx.set_title("Sunlit Meadow Headless");
+    gfx.hud_rect(10.0, 10.0, 200.0, 40.0, 0.05, 0.08, 0.14, 0.75);
+    gfx.hud_bar(16.0, 32.0, 160.0, 10.0, 0.75, 0.15, 0.9, 1.0);
+    gfx.hud_text(16.0, 14.0, 2.0, 1.0, 1.0, 1.0, "SCORE: 100");
+
     gfx.shutdown();
     println("PHASE2C_SUNLIT_MEADOW_HEADLESS_PASSED (12,000 grass instances, 24h sky, shadows, shaders)");
 }
