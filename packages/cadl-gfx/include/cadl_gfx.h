@@ -164,4 +164,12 @@ GfxStats gfx_get_stats(void);
 float gfx_view_proj_checksum(void);
 float gfx_light_space_checksum(void);
 
+
+/* v14D Game Input, Window Title & OpenGL 3.3 Core 2D HUD Overlay */
+bool gfx_key_down(int32_t vk);
+void gfx_set_title(const char *title);
+void gfx_hud_rect(float x, float y, float w, float h, float r, float g, float b, float a);
+void gfx_hud_bar(float x, float y, float w, float h, float ratio, float r, float g, float b);
+void gfx_hud_text(float x, float y, float scale, float r, float g, float b, const char *text);
+
 #endif /* CADL_GFX_H */

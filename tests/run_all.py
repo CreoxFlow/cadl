@@ -181,6 +181,24 @@ def main():
     rc, out, dt = run_cmd([sys.executable, v13_3c_script, cadlc], cwd=v13_3c_dir)
     report("18_v13_bootstrap/run_v13_3c_bootstrap.py [bootstrap]", rc == 0, dt, out)
 
+    # 5e. CADL v14A self-hosting parity (generics, impl, Option/Result/match/?, C interop, incremental cache)
+    v14a_dir = os.path.join(tests_root, "19_v14_selfhost_parity")
+    v14a_script = os.path.join(v14a_dir, "run_v14a_tests.py")
+    rc, out, dt = run_cmd([sys.executable, v14a_script, cadlc], cwd=v14a_dir)
+    report("19_v14_selfhost_parity/run_v14a_tests.py [v14a-parity]", rc == 0, dt, out)
+
+    # 5f. CADL v14B Web/WASM export (Stage-0 + native --web)
+    v14b_dir = os.path.join(tests_root, "20_v14_web_wasm")
+    v14b_script = os.path.join(v14b_dir, "run_v14b_web_tests.py")
+    rc, out, dt = run_cmd([sys.executable, v14b_script, cadlc], cwd=v14b_dir)
+    report("20_v14_web_wasm/run_v14b_web_tests.py [v14b-web]", rc == 0, dt, out)
+
+    # 5g. CADL v14C Project & Package System (cadl.toml, init/new, test, fmt, add --path)
+    v14c_dir = os.path.join(tests_root, "21_v14_project_pkg")
+    v14c_script = os.path.join(v14c_dir, "run_v14c_project_tests.py")
+    rc, out, dt = run_cmd([sys.executable, v14c_script, cadlc], cwd=v14c_dir)
+    report("21_v14_project_pkg/run_v14c_project_tests.py [v14c-project]", rc == 0, dt, out)
+
     # 6. LSP end-to-end test suite
     lsp_script = os.path.join(tests_root, "07_phase5_lsp", "test_lsp_v89.py")
     rc, out, dt = run_cmd([sys.executable, lsp_script, cadlc])

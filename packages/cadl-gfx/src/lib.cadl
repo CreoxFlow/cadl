@@ -260,3 +260,23 @@ pub fn stats_sky_dome_drawn() -> bool { return raw.gfx_get_stats().sky_dome_draw
 pub fn stats_sky_cull_disabled() -> bool { return raw.gfx_get_stats().sky_cull_disabled; }
 pub fn view_proj_checksum() -> f32 { return raw.gfx_view_proj_checksum(); }
 pub fn light_space_checksum() -> f32 { return raw.gfx_light_space_checksum(); }
+
+pub fn key_down(vk: i32) -> bool {
+    return raw.gfx_key_down(vk);
+}
+
+pub fn set_title(title: str) {
+    raw.gfx_set_title(title);
+}
+
+pub fn hud_rect(x: f32, y: f32, w: f32, h: f32, r: f32, g: f32, b: f32, a: f32) {
+    raw.gfx_hud_rect(x, y, w, h, r, g, b, a);
+}
+
+pub fn hud_bar(x: f32, y: f32, w: f32, h: f32, ratio: f32, r: f32, g: f32, b: f32) {
+    raw.gfx_hud_bar(x, y, w, h, ratio, r, g, b);
+}
+
+pub fn hud_text(x: f32, y: f32, scale: f32, r: f32, g: f32, b: f32, text: str) {
+    raw.gfx_hud_text(x, y, scale, r, g, b, text);
+}

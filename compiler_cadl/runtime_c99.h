@@ -262,6 +262,36 @@ static inline const char *str_replace(const char *s, const char *old_s, const ch
     free(buf);
     return out;
 }
+static inline Vec_str str_split(const char *s, const char *sep) {
+    Vec_str v = Vec_str_create();
+    if (!s) return v;
+    if (!sep || !*sep) {
+        size_t l = strlen(s);
+        char *copy = _cadl_str_alloc(l + 1);
+        memcpy(copy, s, l + 1);
+        Vec_str_push(v, copy);
+        return v;
+    }
+    size_t seplen = strlen(sep);
+    const char *cur = s;
+    for (;;) {
+        const char *hit = strstr(cur, sep);
+        if (!hit) {
+            size_t l = strlen(cur);
+            char *copy = _cadl_str_alloc(l + 1);
+            memcpy(copy, cur, l + 1);
+            Vec_str_push(v, copy);
+            break;
+        }
+        size_t l = (size_t)(hit - cur);
+        char *copy = _cadl_str_alloc(l + 1);
+        memcpy(copy, cur, l);
+        copy[l] = '\0';
+        Vec_str_push(v, copy);
+        cur = hit + seplen;
+    }
+    return v;
+}
 static inline const char *str_from_i32(int32_t v) {
     char *out = _cadl_str_alloc(32);
     snprintf(out, 32, "%d", v);
@@ -633,6 +663,41 @@ static inline bool dir_delete(const char *path) {
     return rmdir(path) == 0;
 #endif
 }
+static inline Vec_str dir_list(const char *p) {
+    Vec_str v = Vec_str_create();
+    if (!p || !*p) return v;
+#ifdef _WIN32
+    const char *pat = path_join(p, "*");
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (strcmp(fd.cFileName, ".") != 0 && strcmp(fd.cFileName, "..") != 0) {
+                size_t l = strlen(fd.cFileName);
+                char *copy = _cadl_str_alloc(l + 1);
+                memcpy(copy, fd.cFileName, l + 1);
+                Vec_str_push(v, copy);
+            }
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+#else
+    DIR *d = opendir(p);
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (strcmp(ent->d_name, ".") != 0 && strcmp(ent->d_name, "..") != 0) {
+                size_t l = strlen(ent->d_name);
+                char *copy = _cadl_str_alloc(l + 1);
+                memcpy(copy, ent->d_name, l + 1);
+                Vec_str_push(v, copy);
+            }
+        }
+        closedir(d);
+    }
+#endif
+    return v;
+}
 static inline const char *fs_temp_dir(void) {
 #ifdef _WIN32
     const char *t = getenv("TEMP");
@@ -674,6 +739,8 @@ static inline const char *which(const char *exe) {
             if (fs_is_file(ce)) { free(dir); return ce; }
             const char *cc = str_concat(cand, ".cmd");
             if (fs_is_file(cc)) { free(dir); return cc; }
+            const char *cb = str_concat(cand, ".bat");
+            if (fs_is_file(cb)) { free(dir); return cb; }
 #endif
             free(dir);
         }
@@ -684,6 +751,10 @@ static inline const char *which(const char *exe) {
 }
 static inline int32_t proc_run(const char *cmd) {
     if (!cmd || !*cmd) return -1;
+#ifdef __EMSCRIPTEN__
+    (void)cmd;
+    return -1;
+#else
     int rc = system(cmd);
     if (rc < 0) return -1;
 #ifdef _WIN32
@@ -691,9 +762,14 @@ static inline int32_t proc_run(const char *cmd) {
 #else
     return ((rc & 0x7f) == 0) ? (int32_t)((rc >> 8) & 0xff) : (int32_t)rc;
 #endif
+#endif
 }
 static inline const char *proc_exec(const char *cmd) {
     if (!cmd || !*cmd) return "";
+#ifdef __EMSCRIPTEN__
+    (void)cmd;
+    return "";
+#else
 #ifdef _WIN32
     FILE *fp = _popen(cmd, "r");
 #else
@@ -716,6 +792,7 @@ static inline const char *proc_exec(const char *cmd) {
     memcpy(out, buf, len); out[len] = '\0';
     free(buf);
     return out;
+#endif
 }
 static inline int32_t proc_exec_args(Vec_str args) {
     if (!args || args->len <= 0) return -1;
@@ -739,7 +816,22 @@ static inline int32_t proc_exec_args(Vec_str args) {
         if (q) cmd[len++] = '"';
         cmd[len] = '\0';
     }
+#ifdef _WIN32
+    int32_t rc;
+    if (cmd[0] == '"') {
+        char *wrapped = (char *)malloc(len + 3);
+        wrapped[0] = '"';
+        memcpy(wrapped + 1, cmd, len);
+        wrapped[len + 1] = '"';
+        wrapped[len + 2] = '\0';
+        rc = proc_run(wrapped);
+        free(wrapped);
+    } else {
+        rc = proc_run(cmd);
+    }
+#else
     int32_t rc = proc_run(cmd);
+#endif
     free(cmd);
     return rc;
 }

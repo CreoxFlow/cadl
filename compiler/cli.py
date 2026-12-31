@@ -12,6 +12,7 @@ import time
 from typing import Dict, List, Optional, Set, Tuple
 
 from .ast import *
+from .web_backend import build_web_target
 from .build import (
     cmd_bench,
     cmd_clean,
@@ -1261,6 +1262,9 @@ def main():
     sanitize_mode = False
     use_cache = True
     shared_mode = False
+    web_mode = False
+    serve_web = False
+    serve_port = 8080
     target_arch = "native"
     extra_libs: List[str] = list(build_cfg.get("libs", []))
     i = 0
@@ -1270,8 +1274,10 @@ def main():
             i += 2
         elif extra[i] == "--target" and i + 1 < len(extra):
             target_arch = extra[i + 1].lower()
-            if target_arch not in ("native", "wasm", "wasm32"):
-                print(f"Unknown target '{target_arch}' (supported: native, wasm)", file=sys.stderr)
+            if target_arch == "web":
+                web_mode = True
+            elif target_arch not in ("native", "wasm", "wasm32"):
+                print(f"Unknown target '{target_arch}' (supported: native, web, wasm)", file=sys.stderr)
                 sys.exit(1)
             i += 2
         elif extra[i] == "--no-cache":
@@ -1283,6 +1289,15 @@ def main():
         elif extra[i] == "--shared":
             shared_mode = True
             i += 1
+        elif extra[i] == "--web":
+            web_mode = True
+            i += 1
+        elif extra[i] == "--serve":
+            serve_web = True
+            i += 1
+        elif extra[i] == "--port" and i + 1 < len(extra):
+            serve_port = int(extra[i + 1])
+            i += 2
         elif extra[i] == "--debug":
             debug_mode = True
             i += 1
@@ -1320,6 +1335,11 @@ def main():
 
     if cmd == "emit":
         print(c_code)
+        return
+
+    if web_mode:
+        stem = pkg_cfg.get("name", os.path.splitext(os.path.basename(entry))[0]) if manifest_cfg else os.path.splitext(os.path.basename(entry))[0]
+        build_web_target(c_code, stem, out_flag, frontend_ms, len(source_map), serve=serve_web, port=serve_port)
         return
 
     if target_arch in ("wasm", "wasm32"):

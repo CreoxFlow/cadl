@@ -1,12 +1,13 @@
-// CADL v13 Self-Hosted Compiler — CLI Driver, Module Loader & Native Builder
+// CADL v14C Self-Hosted Compiler — CLI Driver, Project/Package Manager, Test Runner & Formatter
 import "ast.cadl";
 import "lexer.cadl";
 import "parser.cadl";
 import "typecheck.cadl";
 import "ownership.cadl";
 import "codegen_c.cadl";
+import "project.cadl";
 
-fn load_module_recursive(p: Program, filepath: str, loaded: map<str, i32>) {
+fn load_module_recursive(p: Program, filepath: str, loaded: map<str, i32>, manifest: CadlManifest) {
     let abs_path = path_abs(filepath);
     if loaded.has(abs_path) {
         return;
@@ -14,7 +15,7 @@ fn load_module_recursive(p: Program, filepath: str, loaded: map<str, i32>) {
     loaded.set(abs_path, 1);
 
     if !file_exists(abs_path) {
-        prog_error(p, "E0501", str_concat("Cannot open source file '", str_concat(filepath, "'")), filepath, 0, 0, "check the file path");
+        prog_error(p, "E0501", str_concat("Cannot open source file '", str_concat(filepath, "'")), filepath, 0, 0, "check the file path or cadl.toml [dependencies]");
         return;
     }
 
@@ -28,32 +29,25 @@ fn load_module_recursive(p: Program, filepath: str, loaded: map<str, i32>) {
         new_imports.push(p.imports[i]);
     }
     for imp in new_imports {
-        let target = imp;
-        if !path_is_abs(imp) {
-            target = path_join(dir, imp);
-        }
-        load_module_recursive(p, target, loaded);
+        let target = resolve_package_import(imp, dir, manifest);
+        load_module_recursive(p, target, loaded, manifest);
     }
 }
 
 fn find_runtime_header(entry_file: str) -> str {
-    // 1. Check relative to entry file directory (e.g. compiler_cadl/runtime_c99.h)
     let entry_dir = path_dirname(path_abs(entry_file));
     let c1 = path_join(entry_dir, "runtime_c99.h");
     if file_exists(c1) { return c1; }
 
-    // 2. Check ./compiler_cadl/runtime_c99.h from cwd
     let c2 = path_join(path_join(cwd(), "compiler_cadl"), "runtime_c99.h");
     if file_exists(c2) { return c2; }
 
-    // 3. Check next to the cadlc executable itself
     let exe_dir = path_dirname(path_abs(arg_get(0)));
     let c3 = path_join(exe_dir, "runtime_c99.h");
     if file_exists(c3) { return c3; }
     let c4 = path_join(path_join(exe_dir, "compiler_cadl"), "runtime_c99.h");
     if file_exists(c4) { return c4; }
 
-    // 4. Check CADL_HOME env var if set
     if env_has("CADL_HOME") {
         let c5 = path_join(path_join(env_get("CADL_HOME"), "compiler_cadl"), "runtime_c99.h");
         if file_exists(c5) { return c5; }
@@ -79,6 +73,37 @@ fn is_windows_host() -> bool {
     return false;
 }
 
+// Fast deterministic dual-polynomial 62-bit content hash (zero signed overflow under UBSan)
+fn hash_content_hex(s: str) -> str {
+    let h1: i64 = 5381;
+    let h2: i64 = 216613626;
+    let m1: i64 = 2147483647;
+    let m2: i64 = 2147483629;
+    let n = str_len(s);
+    for i in 0..n {
+        let b: i64 = str_byte_at(s, i);
+        h1 = (h1 * 131 + b + 1) % m1;
+        h2 = (h2 * 65599 + b + i) % m2;
+    }
+    let hex_chars = "0123456789abcdef";
+    let sb = sb_with_cap(32);
+    let v: i64 = h1;
+    for k in 0..8 {
+        let nib: i32 = v % 16;
+        sb_push_byte(sb, str_byte_at(hex_chars, nib));
+        v = v / 16;
+    }
+    v = h2;
+    for k in 0..8 {
+        let nib: i32 = v % 16;
+        sb_push_byte(sb, str_byte_at(hex_chars, nib));
+        v = v / 16;
+    }
+    let out = sb_to_str(sb);
+    sb_free(sb);
+    return out;
+}
+
 fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
     let cc = find_c_compiler();
     if str_len(cc) == 0 {
@@ -102,55 +127,64 @@ fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
     return proc_exec_args(args);
 }
 
-fn print_usage() {
-    println("CADL v13 Self-Hosted Compiler (cadlc_cadl)");
-    println("Usage:");
-    println("  cadlc build <file.cadl> [-o <output>]");
-    println("  cadlc run <file.cadl>");
-    println("  cadlc check <file.cadl>");
-    println("  cadlc emit-c <file.cadl> [-o <out.c>]");
-    println("  cadlc version");
+fn make_native_web_shell(title: str) -> str {
+    let sb = sb_with_cap(2048);
+    sb_push_line(sb, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/>");
+    sb_push(sb, "<title>"); sb_push(sb, title); sb_push_line(sb, " - CADL WebAssembly</title>");
+    sb_push_line(sb, "<style>body{margin:0;background:#0b0f17;color:#e5e7eb;font-family:system-ui,sans-serif;padding:24px;}");
+    sb_push_line(sb, "h1{margin:0 0 12px;font-size:20px;} .badge{color:#06b6d4;font-size:12px;border:1px solid #06b6d4;border-radius:99px;padding:2px 8px;margin-left:8px;}");
+    sb_push_line(sb, "canvas{width:100%;max-width:960px;aspect-ratio:16/9;background:#000;border-radius:8px;display:none;}");
+    sb_push_line(sb, "pre{background:#111827;border:1px solid #1f2937;border-radius:8px;padding:16px;min-height:180px;color:#d1fae5;white-space:pre-wrap;font-family:monospace;}</style></head><body>");
+    sb_push(sb, "<h1>CADL <span class=\"badge\">WebAssembly</span> "); sb_push(sb, title); sb_push_line(sb, "</h1>");
+    sb_push_line(sb, "<canvas id=\"canvas\" oncontextmenu=\"event.preventDefault()\"></canvas><pre id=\"output\"></pre>");
+    sb_push_line(sb, "<script>var outEl=document.getElementById(\"output\");var Module={canvas:document.getElementById(\"canvas\"),print:function(t){outEl.textContent+=t+\"\\n\";},printErr:function(t){outEl.textContent+=\"[stderr] \"+t+\"\\n\";}};</script>");
+    sb_push_line(sb, "{{{ SCRIPT }}}</body></html>");
+    let res = sb_to_str(sb);
+    sb_free(sb);
+    return res;
 }
 
-fn main() -> i32 {
-    let cli_args = args_all();
-    if cli_args.len < 2 {
-        print_usage();
-        return 1;
+fn build_web_native(c_code: str, stem: str, out_path: str) -> i32 {
+    let out_dir = out_path;
+    if str_len(out_dir) == 0 {
+        out_dir = path_join(path_join(cwd(), "dist_web"), stem);
     }
+    dir_create_all(out_dir);
+    let c_file = path_join(out_dir, str_concat(stem, "_web.c"));
+    let shell_file = path_join(out_dir, "cadl_web_shell.html");
+    let out_html = path_join(out_dir, "index.html");
+    file_write(c_file, c_code);
+    file_write(shell_file, make_native_web_shell(stem));
 
-    let cmd = cli_args[1];
-    if str_eq(cmd, "version") || str_eq(cmd, "--version") {
-        println("cadlc v13.0.0 (self-hosted native CADL compiler)");
+    let emcc = which("emcc");
+    if str_len(emcc) == 0 {
+        println(str_concat("[cadlc-native web] Emitted web bundle in ", out_dir));
+        println("  Install Emscripten (https://emscripten.org) and run:");
+        println(str_concat("    emcc -O2 -std=c99 -sALLOW_MEMORY_GROWTH=1 --shell-file ", str_concat(shell_file, str_concat(" ", str_concat(c_file, str_concat(" -o ", out_html))))));
         return 0;
     }
 
-    if !str_eq(cmd, "build") && !str_eq(cmd, "run") && !str_eq(cmd, "check") && !str_eq(cmd, "emit-c") {
-        eprintln(str_concat("error: Unknown command '", str_concat(cmd, "'")));
-        print_usage();
-        return 1;
+    let args = vec<str>();
+    args.push(emcc);
+    args.push("-O2");
+    args.push("-std=c99");
+    args.push("-sALLOW_MEMORY_GROWTH=1");
+    args.push("--shell-file");
+    args.push(shell_file);
+    args.push(c_file);
+    args.push("-o");
+    args.push(out_html);
+    let rc = proc_exec_args(args);
+    if rc == 0 {
+        println(str_concat("[cadlc-native web] Built ", out_html));
     }
+    return rc;
+}
 
-    if cli_args.len < 3 {
-        eprintln("error: Missing input .cadl file");
-        return 1;
-    }
-
-    let input_file = cli_args[2];
-    let out_path = "";
-    let i: i32 = 3;
-    while i < cli_args.len {
-        if str_eq(cli_args[i], "-o") && i + 1 < cli_args.len {
-            out_path = cli_args[i + 1];
-            i = i + 2;
-        } else {
-            i = i + 1;
-        }
-    }
-
+fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache: bool, web_mode: bool, manifest: CadlManifest) -> i32 {
     let p = program_new();
     let loaded = map<str, i32>();
-    load_module_recursive(p, input_file, loaded);
+    load_module_recursive(p, input_file, loaded, manifest);
 
     if prog_has_errors(p) {
         return 1;
@@ -180,55 +214,278 @@ fn main() -> i32 {
     let c_code = emit_c_program(p, runtime_hdr);
 
     if str_eq(cmd, "emit-c") {
-        if str_len(out_path) == 0 {
-            out_path = str_concat(path_stem(input_file), ".c");
+        let emit_out = out_path;
+        if str_len(emit_out) == 0 {
+            emit_out = str_concat(path_stem(input_file), ".c");
         }
-        if !file_write(out_path, c_code) {
-            eprintln(str_concat("error: Failed to write ", out_path));
+        if !file_write(emit_out, c_code) {
+            eprintln(str_concat("error: Failed to write ", emit_out));
             return 1;
         }
         return 0;
     }
 
     let stem = path_stem(input_file);
-    let tmp_dir = path_join(fs_temp_dir(), "cadl_selfhost_build");
-    dir_create_all(tmp_dir);
-    let tmp_c = path_join(tmp_dir, str_concat(stem, "_out.c"));
-    if !file_write(tmp_c, c_code) {
-        eprintln(str_concat("error: Failed to write temporary C file ", tmp_c));
-        return 1;
+    if web_mode {
+        return build_web_native(c_code, stem, out_path);
     }
 
-    if str_eq(cmd, "build") {
-        if str_len(out_path) == 0 {
-            if is_windows_host() {
-                out_path = str_concat(stem, ".exe");
-            } else {
-                out_path = stem;
-            }
+    let cache_dir = path_join(fs_temp_dir(), "cadl_v14_cache");
+    dir_create_all(cache_dir);
+    let c_hash = hash_content_hex(c_code);
+    let cached_exe = path_join(cache_dir, str_concat(stem, str_concat("_", c_hash)));
+    if is_windows_host() {
+        cached_exe = str_concat(cached_exe, ".exe");
+    }
+
+    if no_cache || !file_exists(cached_exe) {
+        let tmp_c = path_join(cache_dir, str_concat(stem, str_concat("_", str_concat(c_hash, ".c"))));
+        if !file_write(tmp_c, c_code) {
+            eprintln(str_concat("error: Failed to write temporary C file ", tmp_c));
+            return 1;
         }
-        let rc = compile_c_to_native(tmp_c, out_path);
+        let rc = compile_c_to_native(tmp_c, cached_exe);
         if rc != 0 {
             eprintln("error[E0502]: C compiler failed while building native binary");
             return rc;
+        }
+    }
+
+    if str_eq(cmd, "build") {
+        let final_out = out_path;
+        if str_len(final_out) == 0 {
+            if is_windows_host() {
+                final_out = str_concat(stem, ".exe");
+            } else {
+                final_out = stem;
+            }
+        }
+        let out_parent = path_dirname(final_out);
+        if str_len(out_parent) > 0 && !str_eq(out_parent, ".") {
+            dir_create_all(out_parent);
+        }
+        if !file_copy(cached_exe, final_out) {
+            let tmp_c2 = path_join(cache_dir, str_concat(stem, "_direct.c"));
+            file_write(tmp_c2, c_code);
+            return compile_c_to_native(tmp_c2, final_out);
+        }
+        if !is_windows_host() {
+            let ch_args = vec<str>();
+            ch_args.push("chmod");
+            ch_args.push("+x");
+            ch_args.push(final_out);
+            proc_exec_args(ch_args);
         }
         return 0;
     }
 
     if str_eq(cmd, "run") {
-        let tmp_exe = path_join(tmp_dir, stem);
-        if is_windows_host() {
-            tmp_exe = str_concat(tmp_exe, ".exe");
-        }
-        let rc = compile_c_to_native(tmp_c, tmp_exe);
-        if rc != 0 {
-            eprintln("error[E0502]: C compiler failed while building native binary");
-            return rc;
-        }
         let run_args = vec<str>();
-        run_args.push(tmp_exe);
+        run_args.push(cached_exe);
         return proc_exec_args(run_args);
     }
 
     return 0;
+}
+
+fn cmd_test_native(target: str, no_cache: bool) -> i32 {
+    let mdir = find_manifest_dir(cwd());
+    let manifest = manifest_empty();
+    if str_len(mdir) > 0 {
+        manifest = parse_cadl_toml(mdir);
+    }
+
+    let test_files = vec<str>();
+    if str_len(target) > 0 {
+        if fs_is_file(target) {
+            test_files.push(target);
+        } else if fs_is_dir(target) {
+            collect_cadl_files(target, test_files, true);
+        } else {
+            eprintln(str_concat("error: test path not found: ", target));
+            return 1;
+        }
+    } else {
+        let tdir = path_join(cwd(), "tests");
+        if manifest.found {
+            tdir = path_join(manifest.root_dir, manifest.tests_dir);
+        }
+        if fs_is_dir(tdir) {
+            collect_cadl_files(tdir, test_files, true);
+        }
+    }
+
+    if test_files.len == 0 {
+        println("[cadlc-native] No test_*.cadl files found.");
+        return 0;
+    }
+
+    println(str_concat("[cadlc-native] Running ", str_concat(to_str(test_files.len), " test file(s)...")));
+    let passed: i32 = 0;
+    let failed: i32 = 0;
+    for tf in test_files {
+        let rc = compile_and_execute_single(tf, "run", "", no_cache, false, manifest);
+        if rc == 0 {
+            println(str_concat("  [PASS] ", tf));
+            passed = passed + 1;
+        } else {
+            println(str_concat("  [FAIL] ", tf));
+            failed = failed + 1;
+        }
+    }
+
+    println(str_concat("Summary: ", str_concat(to_str(passed), str_concat(" passed, ", str_concat(to_str(failed), " failed")))));
+    if failed > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn print_usage() {
+    println("CADL v14.0.0 Self-Hosted Compiler (cadlc_native)");
+    println("Usage:");
+    println("  cadlc init [name]                     Initialize a CADL project with cadl.toml");
+    println("  cadlc new <name>                      Create a new CADL project directory");
+    println("  cadlc build [file.cadl] [-o <out>] [--web] [--no-cache]");
+    println("  cadlc run [file.cadl] [--no-cache]");
+    println("  cadlc check [file.cadl]");
+    println("  cadlc test [path] [--no-cache]        Discover and run tests/test_*.cadl");
+    println("  cadlc fmt [--check] [files...]        Format CADL source files");
+    println("  cadlc add <pkg> --path <dir>          Add a local package dependency to cadl.toml");
+    println("  cadlc emit-c <file.cadl> [-o <out.c>]");
+    println("  cadlc version");
+}
+
+fn main() -> i32 {
+    let cli_args = args_all();
+    if cli_args.len < 2 {
+        print_usage();
+        return 1;
+    }
+
+    let cmd = cli_args[1];
+    if str_eq(cmd, "version") || str_eq(cmd, "--version") {
+        println("cadlc v14.0.0 (self-hosted native CADL compiler)");
+        return 0;
+    }
+
+    if str_eq(cmd, "init") || str_eq(cmd, "new") {
+        let proj_name = "";
+        if cli_args.len >= 3 {
+            proj_name = cli_args[2];
+        }
+        return cmd_init_native(proj_name, str_eq(cmd, "new"));
+    }
+
+    if str_eq(cmd, "fmt") {
+        let check_only = false;
+        let targets = vec<str>();
+        let i: i32 = 2;
+        while i < cli_args.len {
+            if str_eq(cli_args[i], "--check") {
+                check_only = true;
+            } else {
+                targets.push(cli_args[i]);
+            }
+            i = i + 1;
+        }
+        return cmd_fmt_native(targets, check_only);
+    }
+
+    if str_eq(cmd, "add") {
+        if cli_args.len < 3 {
+            eprintln("error: Usage: cadlc add <pkg_name> --path <dir>");
+            return 1;
+        }
+        let pkg_name = cli_args[2];
+        let dep_path = "";
+        let i: i32 = 3;
+        while i < cli_args.len {
+            if str_eq(cli_args[i], "--path") && i + 1 < cli_args.len {
+                dep_path = cli_args[i + 1];
+                i = i + 2;
+            } else {
+                i = i + 1;
+            }
+        }
+        if str_len(dep_path) == 0 {
+            eprintln("error: Specify --path <dir> for local package dependency");
+            return 1;
+        }
+        return cmd_add_native(pkg_name, dep_path);
+    }
+
+    if str_eq(cmd, "test") {
+        let target = "";
+        let no_cache = false;
+        let i: i32 = 2;
+        while i < cli_args.len {
+            if str_eq(cli_args[i], "--no-cache") {
+                no_cache = true;
+            } else if !str_starts_with(cli_args[i], "-") {
+                target = cli_args[i];
+            }
+            i = i + 1;
+        }
+        return cmd_test_native(target, no_cache);
+    }
+
+    if !str_eq(cmd, "build") && !str_eq(cmd, "run") && !str_eq(cmd, "check") && !str_eq(cmd, "emit-c") {
+        eprintln(str_concat("error: Unknown command '", str_concat(cmd, "'")));
+        print_usage();
+        return 1;
+    }
+
+    let input_file = "";
+    let out_path = "";
+    let no_cache = false;
+    let web_mode = false;
+    let i: i32 = 2;
+    while i < cli_args.len {
+        let a = cli_args[i];
+        if str_eq(a, "-o") && i + 1 < cli_args.len {
+            out_path = cli_args[i + 1];
+            i = i + 2;
+        } else if str_eq(a, "--no-cache") {
+            no_cache = true;
+            i = i + 1;
+        } else if str_eq(a, "--web") {
+            web_mode = true;
+            i = i + 1;
+        } else if !str_starts_with(a, "-") && str_len(input_file) == 0 {
+            input_file = a;
+            i = i + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+
+    let mdir = find_manifest_dir(cwd());
+    let manifest = manifest_empty();
+    if str_len(mdir) > 0 {
+        manifest = parse_cadl_toml(mdir);
+    }
+
+    if str_len(input_file) == 0 {
+        if manifest.found {
+            input_file = path_join(manifest.root_dir, manifest.entry);
+            if str_eq(cmd, "build") && str_len(out_path) == 0 && !web_mode {
+                let bin_name = manifest.name;
+                if is_windows_host() {
+                    bin_name = str_concat(bin_name, ".exe");
+                }
+                out_path = path_join(path_join(manifest.root_dir, "target"), bin_name);
+            }
+        } else {
+            eprintln("error: Missing input .cadl file (and no cadl.toml found in current directory)");
+            return 1;
+        }
+    } else if !manifest.found {
+        let fdir = find_manifest_dir(path_dirname(path_abs(input_file)));
+        if str_len(fdir) > 0 {
+            manifest = parse_cadl_toml(fdir);
+        }
+    }
+
+    return compile_and_execute_single(input_file, cmd, out_path, no_cache, web_mode, manifest);
 }

@@ -1,4 +1,4 @@
-// CADL v13 Self-Hosted Compiler — Lexer (O(n) byte scanner with file:line:col spans)
+// CADL v14A Self-Hosted Compiler — Lexer (O(n) byte scanner with file:line:col spans)
 import "ast.cadl";
 
 fn lex_keyword(word: str) -> TokKind {
@@ -22,6 +22,9 @@ fn lex_keyword(word: str) -> TokKind {
     if str_eq(word, "pub") { return TokKind::TK_PUB; }
     if str_eq(word, "as") { return TokKind::TK_AS; }
     if str_eq(word, "free") { return TokKind::TK_FREE; }
+    if str_eq(word, "impl") { return TokKind::TK_IMPL; }
+    if str_eq(word, "match") { return TokKind::TK_MATCH; }
+    if str_eq(word, "extern") { return TokKind::TK_EXTERN; }
     return TokKind::TK_IDENT;
 }
 
@@ -130,7 +133,7 @@ fn lex_source(p: Program, src: str, filename: str) -> vec<Token> {
             continue;
         }
 
-        // String literal "..." (keep raw escape sequences for clean C emission; decode only when needed)
+        // String literal "..."
         if ch == 34 {
             i = i + 1;
             col = col + 1;
@@ -189,6 +192,10 @@ fn lex_source(p: Program, src: str, filename: str) -> vec<Token> {
             toks.push(Token { kind: TokKind::TK_ARROW, text: "->", file: filename, line: start_line, col: start_col });
             i = i + 2; col = col + 2; continue;
         }
+        if ch == 61 && nxt == 62 {
+            toks.push(Token { kind: TokKind::TK_FATARROW, text: "=>", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
         if ch == 61 && nxt == 61 {
             toks.push(Token { kind: TokKind::TK_EQEQ, text: "==", file: filename, line: start_line, col: start_col });
             i = i + 2; col = col + 2; continue;
@@ -241,6 +248,7 @@ fn lex_source(p: Program, src: str, filename: str) -> vec<Token> {
         if ch == 58 { toks.push(Token { kind: TokKind::TK_COLON, text: ":", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 59 { toks.push(Token { kind: TokKind::TK_SEMI, text: ";", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 46 { toks.push(Token { kind: TokKind::TK_DOT, text: ".", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 63 { toks.push(Token { kind: TokKind::TK_QUESTION, text: "?", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 61 { toks.push(Token { kind: TokKind::TK_EQ, text: "=", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 60 { toks.push(Token { kind: TokKind::TK_LT, text: "<", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 62 { toks.push(Token { kind: TokKind::TK_GT, text: ">", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
