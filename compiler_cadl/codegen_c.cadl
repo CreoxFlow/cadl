@@ -1,0 +1,895 @@
+// CADL v13 Self-Hosted Compiler — Deterministic ISO C99 Code Generator
+import "ast.cadl";
+import "typecheck.cadl";
+
+fn cg_mangle_atom(t: str) -> str {
+    if is_vec_type(t) {
+        return str_concat("Vec_", cg_mangle_atom(vec_elem_type(t)));
+    }
+    if is_map_type(t) {
+        return str_concat("Map_", str_concat(cg_mangle_atom(map_key_type(t)), str_concat("_", cg_mangle_atom(map_val_type(t)))));
+    }
+    return t;
+}
+
+fn cg_c_type(t: str) -> str {
+    if str_eq(t, "i32") { return "int32_t"; }
+    if str_eq(t, "i64") { return "int64_t"; }
+    if str_eq(t, "u32") { return "uint32_t"; }
+    if str_eq(t, "u64") { return "uint64_t"; }
+    if str_eq(t, "f32") { return "float"; }
+    if str_eq(t, "f64") { return "double"; }
+    if str_eq(t, "bool") { return "bool"; }
+    if str_eq(t, "str") { return "const char *"; }
+    if str_eq(t, "ptr") { return "void *"; }
+    if str_eq(t, "void") { return "void"; }
+    if is_vec_type(t) { return cg_mangle_atom(t); }
+    if is_map_type(t) { return cg_mangle_atom(t); }
+    return t;
+}
+
+fn cg_indent(sb: ptr, depth: i32) {
+    for i in 0..depth {
+        sb_push(sb, "    ");
+    }
+}
+
+fn cg_emit_c_str(sb: ptr, s: str) {
+    sb_push_byte(sb, 34); // '"'
+    let n = str_len(s);
+    for i in 0..n {
+        let ch = str_byte_at(s, i);
+        if ch == 34 { sb_push(sb, "\\\""); }
+        else if ch == 92 { sb_push(sb, "\\\\"); }
+        else if ch == 10 { sb_push(sb, "\\n"); }
+        else if ch == 13 { sb_push(sb, "\\r"); }
+        else if ch == 9 { sb_push(sb, "\\t"); }
+        else if ch == 0 { sb_push(sb, "\\0"); }
+        else { sb_push_byte(sb, ch); }
+    }
+    sb_push_byte(sb, 34); // '"'
+}
+
+fn cg_collect_type(t: str, vec_types: vec<str>, vec_seen: map<str, i32>, map_types: vec<str>, map_seen: map<str, i32>) {
+    if is_vec_type(t) {
+        let elem = vec_elem_type(t);
+        cg_collect_type(elem, vec_types, vec_seen, map_types, map_seen);
+        if !str_eq(t, "vec<str>") && !vec_seen.has(t) {
+            vec_seen.set(t, 1);
+            vec_types.push(t);
+        }
+        return;
+    }
+    if is_map_type(t) {
+        let kt = map_key_type(t);
+        let vt = map_val_type(t);
+        cg_collect_type(kt, vec_types, vec_seen, map_types, map_seen);
+        cg_collect_type(vt, vec_types, vec_seen, map_types, map_seen);
+        // Ensure Vec_<K> and Vec_<V> exist for .keys() and .values()
+        cg_collect_type(str_concat("vec<", str_concat(kt, ">")), vec_types, vec_seen, map_types, map_seen);
+        cg_collect_type(str_concat("vec<", str_concat(vt, ">")), vec_types, vec_seen, map_types, map_seen);
+        if !map_seen.has(t) {
+            map_seen.set(t, 1);
+            map_types.push(t);
+        }
+        return;
+    }
+}
+
+fn cg_emit_vec_impl(sb: ptr, vt: str) {
+    let elem = vec_elem_type(vt);
+    let m = cg_mangle_atom(vt);
+    let ct = cg_c_type(elem);
+
+    sb_push(sb, "struct "); sb_push(sb, m); sb_push(sb, "_Data { int32_t len; int32_t cap; "); sb_push(sb, ct); sb_push_line(sb, " *data; };");
+
+    // create
+    sb_push(sb, "static inline "); sb_push(sb, m); sb_push(sb, " "); sb_push(sb, m); sb_push_line(sb, "_create(void) {");
+    sb_push(sb, "    "); sb_push(sb, m); sb_push(sb, " v = ("); sb_push(sb, m); sb_push(sb, ")malloc(sizeof(struct "); sb_push(sb, m); sb_push_line(sb, "_Data));");
+    sb_push_line(sb, "    v->len = 0; v->cap = 8;");
+    sb_push(sb, "    v->data = ("); sb_push(sb, ct); sb_push(sb, " *)malloc((size_t)v->cap * sizeof("); sb_push(sb, ct); sb_push_line(sb, "));");
+    sb_push_line(sb, "    return v;");
+    sb_push_line(sb, "}");
+
+    // push
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_push("); sb_push(sb, m); sb_push(sb, " v, "); sb_push(sb, ct); sb_push_line(sb, " val) {");
+    sb_push_line(sb, "    if (v->len >= v->cap) {");
+    sb_push_line(sb, "        v->cap = v->cap > 0 ? v->cap * 2 : 8;");
+    sb_push(sb, "        v->data = ("); sb_push(sb, ct); sb_push(sb, " *)realloc(v->data, (size_t)v->cap * sizeof("); sb_push(sb, ct); sb_push_line(sb, "));");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    v->data[v->len++] = val;");
+    sb_push_line(sb, "}");
+
+    // pop
+    sb_push(sb, "static inline "); sb_push(sb, ct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_pop("); sb_push(sb, m); sb_push_line(sb, " v) {");
+    sb_push_line(sb, "    if (v->len <= 0) _cadl_panic(\"vec.pop() on empty vec\");");
+    sb_push_line(sb, "    return v->data[--v->len];");
+    sb_push_line(sb, "}");
+
+    // clear
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_clear("); sb_push(sb, m); sb_push_line(sb, " v) { if (v) v->len = 0; }");
+
+    // free
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_free("); sb_push(sb, m); sb_push_line(sb, " v) {");
+    sb_push_line(sb, "    if (!v) return; free(v->data); free(v);");
+    sb_push_line(sb, "}");
+
+    // at
+    sb_push(sb, "static inline "); sb_push(sb, ct); sb_push(sb, " *"); sb_push(sb, m); sb_push(sb, "_at("); sb_push(sb, m); sb_push_line(sb, " v, int32_t i) {");
+    sb_push_line(sb, "    if (i < 0 || i >= v->len) { fprintf(stderr, \"CADL Panic: vec index %d out of bounds (len=%d)\\n\", i, v->len); exit(1); }");
+    sb_push_line(sb, "    return &v->data[i];");
+    sb_push_line(sb, "}");
+
+    // is_empty, first, last
+    sb_push(sb, "static inline bool "); sb_push(sb, m); sb_push(sb, "_is_empty("); sb_push(sb, m); sb_push_line(sb, " v) { return !v || v->len == 0; }");
+    sb_push(sb, "static inline "); sb_push(sb, ct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_first("); sb_push(sb, m); sb_push(sb, " v) { return *"); sb_push(sb, m); sb_push_line(sb, "_at(v, 0); }");
+    sb_push(sb, "static inline "); sb_push(sb, ct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_last("); sb_push(sb, m); sb_push(sb, " v) { return *"); sb_push(sb, m); sb_push_line(sb, "_at(v, v ? v->len - 1 : 0); }");
+
+    // reserve
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_reserve("); sb_push(sb, m); sb_push_line(sb, " v, int32_t n) {");
+    sb_push_line(sb, "    if (!v || n <= v->cap) return;");
+    sb_push(sb, "    v->cap = n; v->data = ("); sb_push(sb, ct); sb_push(sb, " *)realloc(v->data, (size_t)v->cap * sizeof("); sb_push(sb, ct); sb_push_line(sb, "));");
+    sb_push_line(sb, "}");
+
+    // extend
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_extend("); sb_push(sb, m); sb_push(sb, " v, "); sb_push(sb, m); sb_push_line(sb, " o) {");
+    sb_push_line(sb, "    if (!v || !o || o->len <= 0) return;");
+    sb_push(sb, "    if (v->len + o->len > v->cap) "); sb_push(sb, m); sb_push_line(sb, "_reserve(v, v->len + o->len);");
+    sb_push(sb, "    for (int32_t i = 0; i < o->len; i++) "); sb_push(sb, m); sb_push_line(sb, "_push(v, o->data[i]);");
+    sb_push_line(sb, "}");
+
+    // reverse
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_reverse("); sb_push(sb, m); sb_push_line(sb, " v) {");
+    sb_push(sb, "    if (!v || v->len <= 1) return; for (int32_t i = 0, j = v->len - 1; i < j; i++, j--) { ");
+    sb_push(sb, ct); sb_push_line(sb, " t = v->data[i]; v->data[i] = v->data[j]; v->data[j] = t; }");
+    sb_push_line(sb, "}");
+
+    // remove
+    sb_push(sb, "static inline "); sb_push(sb, ct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_remove("); sb_push(sb, m); sb_push_line(sb, " v, int32_t i) {");
+    sb_push(sb, "    "); sb_push(sb, ct); sb_push(sb, " val = *"); sb_push(sb, m); sb_push_line(sb, "_at(v, i);");
+    sb_push(sb, "    if (i < v->len - 1) memmove(&v->data[i], &v->data[i + 1], (size_t)(v->len - 1 - i) * sizeof("); sb_push(sb, ct); sb_push_line(sb, "));");
+    sb_push_line(sb, "    v->len--; return val;");
+    sb_push_line(sb, "}");
+
+    // swap_remove
+    sb_push(sb, "static inline "); sb_push(sb, ct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_swap_remove("); sb_push(sb, m); sb_push_line(sb, " v, int32_t i) {");
+    sb_push(sb, "    "); sb_push(sb, ct); sb_push(sb, " val = *"); sb_push(sb, m); sb_push_line(sb, "_at(v, i);");
+    sb_push_line(sb, "    v->data[i] = v->data[--v->len]; return val;");
+    sb_push_line(sb, "}");
+}
+
+fn cg_emit_map_impl(sb: ptr, mt: str) {
+    let kt = map_key_type(mt);
+    let vt = map_val_type(mt);
+    let m = cg_mangle_atom(mt);
+    let kct = cg_c_type(kt);
+    let vct = cg_c_type(vt);
+    let kv = cg_mangle_atom(str_concat("vec<", str_concat(kt, ">")));
+    let vv = cg_mangle_atom(str_concat("vec<", str_concat(vt, ">")));
+    let is_str_key = str_eq(kt, "str");
+
+    sb_push(sb, "typedef struct { uint8_t state; "); sb_push(sb, kct); sb_push(sb, " key; "); sb_push(sb, vct); sb_push(sb, " val; } "); sb_push(sb, m); sb_push_line(sb, "_Entry;");
+    sb_push(sb, "struct "); sb_push(sb, m); sb_push(sb, "_Data { int32_t len; int32_t cap; "); sb_push(sb, m); sb_push_line(sb, "_Entry *entries; };");
+
+    // create
+    sb_push(sb, "static inline "); sb_push(sb, m); sb_push(sb, " "); sb_push(sb, m); sb_push_line(sb, "_create(void) {");
+    sb_push(sb, "    "); sb_push(sb, m); sb_push(sb, " mp = ("); sb_push(sb, m); sb_push(sb, ")malloc(sizeof(struct "); sb_push(sb, m); sb_push_line(sb, "_Data));");
+    sb_push(sb, "    mp->len = 0; mp->cap = 16; mp->entries = ("); sb_push(sb, m); sb_push(sb, "_Entry *)calloc((size_t)mp->cap, sizeof("); sb_push(sb, m); sb_push_line(sb, "_Entry));");
+    sb_push_line(sb, "    return mp;");
+    sb_push_line(sb, "}");
+
+    // grow
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_grow("); sb_push(sb, m); sb_push_line(sb, " mp) {");
+    sb_push(sb, "    int32_t old_cap = mp->cap; "); sb_push(sb, m); sb_push_line(sb, "_Entry *old_e = mp->entries;");
+    sb_push(sb, "    mp->cap = old_cap * 2; mp->entries = ("); sb_push(sb, m); sb_push(sb, "_Entry *)calloc((size_t)mp->cap, sizeof("); sb_push(sb, m); sb_push_line(sb, "_Entry));");
+    sb_push_line(sb, "    for (int32_t i = 0; i < old_cap; i++) {");
+    sb_push_line(sb, "        if (old_e[i].state == 1) {");
+    if is_str_key {
+        sb_push_line(sb, "            uint32_t idx = _cadl_hash_str(old_e[i].key) & (uint32_t)(mp->cap - 1);");
+    } else {
+        sb_push_line(sb, "            uint32_t idx = _cadl_hash_u64((uint64_t)old_e[i].key) & (uint32_t)(mp->cap - 1);");
+    }
+    sb_push_line(sb, "            while (mp->entries[idx].state == 1) idx = (idx + 1) & (uint32_t)(mp->cap - 1);");
+    sb_push_line(sb, "            mp->entries[idx] = old_e[i];");
+    sb_push_line(sb, "        }");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    free(old_e);");
+    sb_push_line(sb, "}");
+
+    // set
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_set("); sb_push(sb, m); sb_push(sb, " mp, "); sb_push(sb, kct); sb_push(sb, " key, "); sb_push(sb, vct); sb_push_line(sb, " val) {");
+    sb_push(sb, "    if ((mp->len + 1) * 10 >= mp->cap * 7) "); sb_push(sb, m); sb_push_line(sb, "_grow(mp);");
+    if is_str_key {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_str(key) & (uint32_t)(mp->cap - 1);");
+    } else {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_u64((uint64_t)key) & (uint32_t)(mp->cap - 1);");
+    }
+    sb_push_line(sb, "    int32_t tomb = -1;");
+    sb_push_line(sb, "    while (mp->entries[idx].state != 0) {");
+    if is_str_key {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && strcmp(mp->entries[idx].key, key) == 0) { mp->entries[idx].val = val; return; }");
+    } else {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && mp->entries[idx].key == key) { mp->entries[idx].val = val; return; }");
+    }
+    sb_push_line(sb, "        if (mp->entries[idx].state == 2 && tomb < 0) tomb = (int32_t)idx;");
+    sb_push_line(sb, "        idx = (idx + 1) & (uint32_t)(mp->cap - 1);");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    uint32_t dst = tomb >= 0 ? (uint32_t)tomb : idx;");
+    sb_push_line(sb, "    mp->entries[dst].state = 1;");
+    if is_str_key {
+        sb_push_line(sb, "    mp->entries[dst].key = _cadl_strdup(key);");
+    } else {
+        sb_push_line(sb, "    mp->entries[dst].key = key;");
+    }
+    sb_push_line(sb, "    mp->entries[dst].val = val; mp->len++;");
+    sb_push_line(sb, "}");
+
+    // has
+    sb_push(sb, "static inline bool "); sb_push(sb, m); sb_push(sb, "_has("); sb_push(sb, m); sb_push(sb, " mp, "); sb_push(sb, kct); sb_push_line(sb, " key) {");
+    if is_str_key {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_str(key) & (uint32_t)(mp->cap - 1);");
+    } else {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_u64((uint64_t)key) & (uint32_t)(mp->cap - 1);");
+    }
+    sb_push_line(sb, "    while (mp->entries[idx].state != 0) {");
+    if is_str_key {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && strcmp(mp->entries[idx].key, key) == 0) return true;");
+    } else {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && mp->entries[idx].key == key) return true;");
+    }
+    sb_push_line(sb, "        idx = (idx + 1) & (uint32_t)(mp->cap - 1);");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    return false;");
+    sb_push_line(sb, "}");
+
+    // get
+    sb_push(sb, "static inline "); sb_push(sb, vct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_get("); sb_push(sb, m); sb_push(sb, " mp, "); sb_push(sb, kct); sb_push_line(sb, " key) {");
+    if is_str_key {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_str(key) & (uint32_t)(mp->cap - 1);");
+    } else {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_u64((uint64_t)key) & (uint32_t)(mp->cap - 1);");
+    }
+    sb_push_line(sb, "    while (mp->entries[idx].state != 0) {");
+    if is_str_key {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && strcmp(mp->entries[idx].key, key) == 0) return mp->entries[idx].val;");
+    } else {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && mp->entries[idx].key == key) return mp->entries[idx].val;");
+    }
+    sb_push_line(sb, "        idx = (idx + 1) & (uint32_t)(mp->cap - 1);");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    _cadl_panic(\"map.get(): key not found\");");
+    sb_push(sb, "    "); sb_push(sb, vct); sb_push_line(sb, " zero = {0}; return zero;");
+    sb_push_line(sb, "}");
+
+    // get_or
+    sb_push(sb, "static inline "); sb_push(sb, vct); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_get_or("); sb_push(sb, m); sb_push(sb, " mp, "); sb_push(sb, kct); sb_push(sb, " key, "); sb_push(sb, vct); sb_push_line(sb, " defv) {");
+    if is_str_key {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_str(key) & (uint32_t)(mp->cap - 1);");
+    } else {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_u64((uint64_t)key) & (uint32_t)(mp->cap - 1);");
+    }
+    sb_push_line(sb, "    while (mp->entries[idx].state != 0) {");
+    if is_str_key {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && strcmp(mp->entries[idx].key, key) == 0) return mp->entries[idx].val;");
+    } else {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && mp->entries[idx].key == key) return mp->entries[idx].val;");
+    }
+    sb_push_line(sb, "        idx = (idx + 1) & (uint32_t)(mp->cap - 1);");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    return defv;");
+    sb_push_line(sb, "}");
+
+    // del
+    sb_push(sb, "static inline bool "); sb_push(sb, m); sb_push(sb, "_del("); sb_push(sb, m); sb_push(sb, " mp, "); sb_push(sb, kct); sb_push_line(sb, " key) {");
+    if is_str_key {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_str(key) & (uint32_t)(mp->cap - 1);");
+    } else {
+        sb_push_line(sb, "    uint32_t idx = _cadl_hash_u64((uint64_t)key) & (uint32_t)(mp->cap - 1);");
+    }
+    sb_push_line(sb, "    while (mp->entries[idx].state != 0) {");
+    if is_str_key {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && strcmp(mp->entries[idx].key, key) == 0) { mp->entries[idx].state = 2; mp->len--; return true; }");
+    } else {
+        sb_push_line(sb, "        if (mp->entries[idx].state == 1 && mp->entries[idx].key == key) { mp->entries[idx].state = 2; mp->len--; return true; }");
+    }
+    sb_push_line(sb, "        idx = (idx + 1) & (uint32_t)(mp->cap - 1);");
+    sb_push_line(sb, "    }");
+    sb_push_line(sb, "    return false;");
+    sb_push_line(sb, "}");
+
+    // is_empty, clear, free
+    sb_push(sb, "static inline bool "); sb_push(sb, m); sb_push(sb, "_is_empty("); sb_push(sb, m); sb_push_line(sb, " mp) { return !mp || mp->len == 0; }");
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_clear("); sb_push(sb, m); sb_push(sb, " mp) { if (!mp) return; memset(mp->entries, 0, (size_t)mp->cap * sizeof("); sb_push(sb, m); sb_push_line(sb, "_Entry)); mp->len = 0; }");
+    sb_push(sb, "static inline void "); sb_push(sb, m); sb_push(sb, "_free("); sb_push(sb, m); sb_push_line(sb, " mp) { if (!mp) return; free(mp->entries); free(mp); }");
+
+    // keys
+    sb_push(sb, "static inline "); sb_push(sb, kv); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_keys("); sb_push(sb, m); sb_push_line(sb, " mp) {");
+    sb_push(sb, "    "); sb_push(sb, kv); sb_push(sb, " out = "); sb_push(sb, kv); sb_push_line(sb, "_create();");
+    sb_push(sb, "    if (!mp) return out; for (int32_t i = 0; i < mp->cap; i++) if (mp->entries[i].state == 1) "); sb_push(sb, kv); sb_push_line(sb, "_push(out, mp->entries[i].key);");
+    sb_push_line(sb, "    return out;");
+    sb_push_line(sb, "}");
+
+    // values
+    sb_push(sb, "static inline "); sb_push(sb, vv); sb_push(sb, " "); sb_push(sb, m); sb_push(sb, "_values("); sb_push(sb, m); sb_push_line(sb, " mp) {");
+    sb_push(sb, "    "); sb_push(sb, vv); sb_push(sb, " out = "); sb_push(sb, vv); sb_push_line(sb, "_create();");
+    sb_push(sb, "    if (!mp) return out; for (int32_t i = 0; i < mp->cap; i++) if (mp->entries[i].state == 1) "); sb_push(sb, vv); sb_push_line(sb, "_push(out, mp->entries[i].val);");
+    sb_push_line(sb, "    return out;");
+    sb_push_line(sb, "}");
+}
+
+fn cg_emit_expr(p: Program, sb: ptr, id: i32) {
+    let n = p.nodes[id];
+
+    if n.kind == NodeKind::ND_INT_LIT {
+        sb_push(sb, n.text);
+        return;
+    }
+    if n.kind == NodeKind::ND_FLOAT_LIT {
+        sb_push(sb, n.text);
+        sb_push(sb, "f");
+        return;
+    }
+    if n.kind == NodeKind::ND_STR_LIT {
+        cg_emit_c_str(sb, n.text);
+        return;
+    }
+    if n.kind == NodeKind::ND_BOOL_LIT {
+        if n.flag == 1 { sb_push(sb, "true"); } else { sb_push(sb, "false"); }
+        return;
+    }
+    if n.kind == NodeKind::ND_IDENT {
+        sb_push(sb, n.name);
+        return;
+    }
+    if n.kind == NodeKind::ND_ENUM_LIT {
+        sb_push(sb, n.name);
+        sb_push(sb, "_");
+        sb_push(sb, n.text);
+        return;
+    }
+    if n.kind == NodeKind::ND_VEC_ALLOC {
+        let m = cg_mangle_atom(str_concat("vec<", str_concat(n.type_name, ">")));
+        sb_push(sb, m);
+        sb_push(sb, "_create()");
+        return;
+    }
+    if n.kind == NodeKind::ND_MAP_ALLOC {
+        let m = cg_mangle_atom(n.type_name);
+        sb_push(sb, m);
+        sb_push(sb, "_create()");
+        return;
+    }
+    if n.kind == NodeKind::ND_UNARY {
+        sb_push(sb, "(");
+        sb_push(sb, n.op);
+        cg_emit_expr(p, sb, n.left);
+        sb_push(sb, ")");
+        return;
+    }
+    if n.kind == NodeKind::ND_CAST {
+        sb_push(sb, "((");
+        sb_push(sb, cg_c_type(n.type_name));
+        sb_push(sb, ")(");
+        cg_emit_expr(p, sb, n.left);
+        sb_push(sb, "))");
+        return;
+    }
+    if n.kind == NodeKind::ND_BINOP {
+        sb_push(sb, "(");
+        cg_emit_expr(p, sb, n.left);
+        sb_push(sb, " ");
+        sb_push(sb, n.op);
+        sb_push(sb, " ");
+        cg_emit_expr(p, sb, n.right);
+        sb_push(sb, ")");
+        return;
+    }
+    if n.kind == NodeKind::ND_FIELD {
+        let ot = p.node_types[n.left];
+        cg_emit_expr(p, sb, n.left);
+        if is_vec_type(ot) || is_map_type(ot) {
+            sb_push(sb, "->");
+        } else {
+            sb_push(sb, ".");
+        }
+        sb_push(sb, n.name);
+        return;
+    }
+    if n.kind == NodeKind::ND_INDEX {
+        let ot = p.node_types[n.left];
+        if is_vec_type(ot) {
+            let m = cg_mangle_atom(ot);
+            sb_push(sb, "(*");
+            sb_push(sb, m);
+            sb_push(sb, "_at(");
+            cg_emit_expr(p, sb, n.left);
+            sb_push(sb, ", ");
+            cg_emit_expr(p, sb, n.right);
+            sb_push(sb, "))");
+        } else if is_map_type(ot) {
+            let m = cg_mangle_atom(ot);
+            sb_push(sb, m);
+            sb_push(sb, "_get(");
+            cg_emit_expr(p, sb, n.left);
+            sb_push(sb, ", ");
+            cg_emit_expr(p, sb, n.right);
+            sb_push(sb, ")");
+        } else {
+            cg_emit_expr(p, sb, n.left);
+            sb_push(sb, "[");
+            cg_emit_expr(p, sb, n.right);
+            sb_push(sb, "]");
+        }
+        return;
+    }
+    if n.kind == NodeKind::ND_STRUCT_LIT {
+        sb_push(sb, "((");
+        sb_push(sb, n.name);
+        sb_push(sb, "){");
+        for i in 0..n.child_count {
+            if i > 0 { sb_push(sb, ", "); }
+            sb_push(sb, ".");
+            sb_push(sb, p.lit_field_names[n.child_start + i]);
+            sb_push(sb, " = ");
+            cg_emit_expr(p, sb, p.lit_field_vals[n.child_start + i]);
+        }
+        sb_push(sb, "})");
+        return;
+    }
+    if n.kind == NodeKind::ND_METHOD_CALL {
+        let rt = p.node_types[n.left];
+        let m = cg_mangle_atom(rt);
+        sb_push(sb, m);
+        sb_push(sb, "_");
+        sb_push(sb, n.name);
+        sb_push(sb, "(");
+        cg_emit_expr(p, sb, n.left);
+        for i in 0..n.child_count {
+            sb_push(sb, ", ");
+            cg_emit_expr(p, sb, p.child_ids[n.child_start + i]);
+        }
+        sb_push(sb, ")");
+        return;
+    }
+    if n.kind == NodeKind::ND_CALL {
+        if str_eq(n.name, "println") || str_eq(n.name, "print") {
+            let pfx = "print_";
+            if str_eq(n.name, "println") { pfx = "println_"; }
+            if n.child_count == 0 {
+                sb_push(sb, "println_str(\"\")");
+                return;
+            }
+            let aid = p.child_ids[n.child_start];
+            let at = p.node_types[aid];
+            sb_push(sb, pfx);
+            if str_eq(at, "i32") { sb_push(sb, "i32"); }
+            else if str_eq(at, "i64") { sb_push(sb, "i64"); }
+            else if str_eq(at, "f32") { sb_push(sb, "f32"); }
+            else if str_eq(at, "f64") { sb_push(sb, "f64"); }
+            else if str_eq(at, "bool") { sb_push(sb, "bool"); }
+            else { sb_push(sb, "str"); }
+            sb_push(sb, "(");
+            cg_emit_expr(p, sb, aid);
+            sb_push(sb, ")");
+            return;
+        }
+        if str_eq(n.name, "assert") {
+            sb_push(sb, "cadl_assert(");
+            cg_emit_expr(p, sb, p.child_ids[n.child_start]);
+            sb_push(sb, ", ");
+            if n.child_count >= 2 {
+                cg_emit_expr(p, sb, p.child_ids[n.child_start + 1]);
+            } else {
+                sb_push(sb, "\"assertion failed\"");
+            }
+            sb_push(sb, ")");
+            return;
+        }
+        if str_eq(n.name, "to_str") && n.child_count == 1 {
+            let aid = p.child_ids[n.child_start];
+            let at = p.node_types[aid];
+            if str_eq(at, "i64") { sb_push(sb, "str_from_i64("); }
+            else if str_eq(at, "f32") || str_eq(at, "f64") { sb_push(sb, "str_from_f32("); }
+            else { sb_push(sb, "str_from_i32("); }
+            cg_emit_expr(p, sb, aid);
+            sb_push(sb, ")");
+            return;
+        }
+        let cname = n.name;
+        if str_eq(cname, "i32_to_str") { cname = "str_from_i32"; }
+        else if str_eq(cname, "i64_to_str") { cname = "str_from_i64"; }
+        else if str_eq(cname, "f32_to_str") { cname = "str_from_f32"; }
+        else if str_eq(cname, "main") { cname = "_cadl_user_main"; }
+        sb_push(sb, cname);
+        sb_push(sb, "(");
+        for i in 0..n.child_count {
+            if i > 0 { sb_push(sb, ", "); }
+            cg_emit_expr(p, sb, p.child_ids[n.child_start + i]);
+        }
+        sb_push(sb, ")");
+        return;
+    }
+}
+
+fn cg_emit_stmt(p: Program, sb: ptr, id: i32, depth: i32, loop_counter: vec<i32>) {
+    let n = p.nodes[id];
+
+    if n.kind == NodeKind::ND_BLOCK {
+        cg_indent(sb, depth);
+        sb_push_line(sb, "{");
+        for i in 0..n.child_count {
+            cg_emit_stmt(p, sb, p.child_ids[n.child_start + i], depth + 1, loop_counter);
+        }
+        cg_indent(sb, depth);
+        sb_push_line(sb, "}");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_LET {
+        cg_indent(sb, depth);
+        let vt = p.node_types[id];
+        sb_push(sb, cg_c_type(vt));
+        sb_push(sb, " ");
+        sb_push(sb, n.name);
+        sb_push(sb, " = ");
+        cg_emit_expr(p, sb, n.left);
+        sb_push_line(sb, ";");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_ASSIGN {
+        cg_indent(sb, depth);
+        cg_emit_expr(p, sb, n.left);
+        sb_push(sb, " ");
+        sb_push(sb, n.op);
+        sb_push(sb, " ");
+        cg_emit_expr(p, sb, n.right);
+        sb_push_line(sb, ";");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_IF {
+        cg_indent(sb, depth);
+        sb_push(sb, "if (");
+        cg_emit_expr(p, sb, n.left);
+        sb_push_line(sb, ") {");
+        let then_n = p.nodes[n.right];
+        for i in 0..then_n.child_count {
+            cg_emit_stmt(p, sb, p.child_ids[then_n.child_start + i], depth + 1, loop_counter);
+        }
+        if n.extra >= 0 {
+            cg_indent(sb, depth);
+            let else_n = p.nodes[n.extra];
+            if else_n.kind == NodeKind::ND_IF {
+                sb_push_line(sb, "} else {");
+                cg_emit_stmt(p, sb, n.extra, depth + 1, loop_counter);
+                cg_indent(sb, depth);
+                sb_push_line(sb, "}");
+            } else {
+                sb_push_line(sb, "} else {");
+                for i in 0..else_n.child_count {
+                    cg_emit_stmt(p, sb, p.child_ids[else_n.child_start + i], depth + 1, loop_counter);
+                }
+                cg_indent(sb, depth);
+                sb_push_line(sb, "}");
+            }
+        } else {
+            cg_indent(sb, depth);
+            sb_push_line(sb, "}");
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_WHILE {
+        cg_indent(sb, depth);
+        sb_push(sb, "while (");
+        cg_emit_expr(p, sb, n.left);
+        sb_push_line(sb, ") {");
+        let body_n = p.nodes[n.right];
+        for i in 0..body_n.child_count {
+            cg_emit_stmt(p, sb, p.child_ids[body_n.child_start + i], depth + 1, loop_counter);
+        }
+        cg_indent(sb, depth);
+        sb_push_line(sb, "}");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_RANGE {
+        let lid = loop_counter[0];
+        loop_counter[0] = lid + 1;
+        cg_indent(sb, depth);
+        sb_push(sb, "for (int32_t ");
+        sb_push(sb, n.name);
+        sb_push(sb, " = ");
+        cg_emit_expr(p, sb, n.left);
+        sb_push(sb, ", _cadl_end_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, " = ");
+        cg_emit_expr(p, sb, n.right);
+        sb_push(sb, "; ");
+        sb_push(sb, n.name);
+        sb_push(sb, " < _cadl_end_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, "; ");
+        sb_push(sb, n.name);
+        sb_push_line(sb, "++) {");
+        let body_n = p.nodes[n.extra];
+        for i in 0..body_n.child_count {
+            cg_emit_stmt(p, sb, p.child_ids[body_n.child_start + i], depth + 1, loop_counter);
+        }
+        cg_indent(sb, depth);
+        sb_push_line(sb, "}");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_IN {
+        let lid = loop_counter[0];
+        loop_counter[0] = lid + 1;
+        let iter_t = p.node_types[n.left];
+        let elem_t = p.node_types[id];
+        cg_indent(sb, depth);
+        sb_push_line(sb, "{");
+        cg_indent(sb, depth + 1);
+        sb_push(sb, cg_c_type(iter_t));
+        sb_push(sb, " _cadl_it_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, " = ");
+        cg_emit_expr(p, sb, n.left);
+        sb_push_line(sb, ";");
+        cg_indent(sb, depth + 1);
+        sb_push(sb, "for (int32_t _cadl_i_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, " = 0; _cadl_i_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, " < _cadl_it_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, "->len; _cadl_i_");
+        sb_push_i32(sb, lid);
+        sb_push_line(sb, "++) {");
+        cg_indent(sb, depth + 2);
+        sb_push(sb, cg_c_type(elem_t));
+        sb_push(sb, " ");
+        sb_push(sb, n.name);
+        sb_push(sb, " = _cadl_it_");
+        sb_push_i32(sb, lid);
+        sb_push(sb, "->data[_cadl_i_");
+        sb_push_i32(sb, lid);
+        sb_push_line(sb, "];");
+        let body_n = p.nodes[n.right];
+        for i in 0..body_n.child_count {
+            cg_emit_stmt(p, sb, p.child_ids[body_n.child_start + i], depth + 2, loop_counter);
+        }
+        cg_indent(sb, depth + 1);
+        sb_push_line(sb, "}");
+        cg_indent(sb, depth);
+        sb_push_line(sb, "}");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_RETURN {
+        cg_indent(sb, depth);
+        if n.left >= 0 {
+            sb_push(sb, "return ");
+            cg_emit_expr(p, sb, n.left);
+            sb_push_line(sb, ";");
+        } else {
+            sb_push_line(sb, "return;");
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_BREAK {
+        cg_indent(sb, depth);
+        sb_push_line(sb, "break;");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_CONTINUE {
+        cg_indent(sb, depth);
+        sb_push_line(sb, "continue;");
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FREE {
+        let tt = p.node_types[n.left];
+        cg_indent(sb, depth);
+        if is_vec_type(tt) || is_map_type(tt) {
+            sb_push(sb, cg_mangle_atom(tt));
+            sb_push(sb, "_free(");
+            cg_emit_expr(p, sb, n.left);
+            sb_push_line(sb, ");");
+        } else {
+            sb_push(sb, "free(");
+            cg_emit_expr(p, sb, n.left);
+            sb_push_line(sb, ");");
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_EXPR_STMT {
+        cg_indent(sb, depth);
+        cg_emit_expr(p, sb, n.left);
+        sb_push_line(sb, ";");
+        return;
+    }
+}
+
+fn emit_c_program(p: Program, runtime_hdr: str) -> str {
+    let sb = sb_with_cap(16384);
+    sb_push_line(sb, "// Generated by CADL v13 Self-Hosted Compiler (cadlc_cadl)");
+    sb_push_line(sb, runtime_hdr);
+    sb_push_line(sb, "");
+
+    // 1. Collect all vec<T> and map<K,V> types in deterministic AST order
+    let vec_types = vec<str>();
+    let vec_seen = map<str, i32>();
+    let map_types = vec<str>();
+    let map_seen = map<str, i32>();
+
+    for i in 0..p.struct_fields.len {
+        cg_collect_type(p.struct_fields[i].type_name, vec_types, vec_seen, map_types, map_seen);
+    }
+    for i in 0..p.fn_params.len {
+        cg_collect_type(p.fn_params[i].type_name, vec_types, vec_seen, map_types, map_seen);
+    }
+    for i in 0..p.fns.len {
+        cg_collect_type(p.fns[i].ret_type, vec_types, vec_seen, map_types, map_seen);
+    }
+    for i in 0..p.consts.len {
+        cg_collect_type(p.consts[i].type_name, vec_types, vec_seen, map_types, map_seen);
+    }
+    for i in 0..p.node_types.len {
+        cg_collect_type(p.node_types[i], vec_types, vec_seen, map_types, map_seen);
+    }
+
+    // 2. Enums
+    for i in 0..p.enums.len {
+        let ed = p.enums[i];
+        sb_push(sb, "typedef enum {\n");
+        for j in 0..ed.var_count {
+            sb_push(sb, "    ");
+            sb_push(sb, ed.name);
+            sb_push(sb, "_");
+            sb_push(sb, p.enum_variants[ed.var_start + j]);
+            sb_push(sb, " = ");
+            sb_push_i32(sb, j);
+            if j + 1 < ed.var_count { sb_push(sb, ","); }
+            sb_push_line(sb, "");
+        }
+        sb_push(sb, "} ");
+        sb_push(sb, ed.name);
+        sb_push_line(sb, ";");
+    }
+    sb_push_line(sb, "");
+
+    // 3. Forward typedefs for structs, vecs, maps
+    for i in 0..p.structs.len {
+        let sd = p.structs[i];
+        sb_push(sb, "typedef struct "); sb_push(sb, sd.name); sb_push(sb, " "); sb_push(sb, sd.name); sb_push_line(sb, ";");
+    }
+    for vt in vec_types {
+        let m = cg_mangle_atom(vt);
+        sb_push(sb, "typedef struct "); sb_push(sb, m); sb_push(sb, "_Data *"); sb_push(sb, m); sb_push_line(sb, ";");
+    }
+    for mt in map_types {
+        let m = cg_mangle_atom(mt);
+        sb_push(sb, "typedef struct "); sb_push(sb, m); sb_push(sb, "_Data *"); sb_push(sb, m); sb_push_line(sb, ";");
+    }
+    sb_push_line(sb, "");
+
+    // 4. Full struct definitions
+    for i in 0..p.structs.len {
+        let sd = p.structs[i];
+        sb_push(sb, "struct "); sb_push(sb, sd.name); sb_push_line(sb, " {");
+        for j in 0..sd.field_count {
+            let fd = p.struct_fields[sd.field_start + j];
+            sb_push(sb, "    ");
+            sb_push(sb, cg_c_type(fd.type_name));
+            sb_push(sb, " ");
+            sb_push(sb, fd.name);
+            sb_push_line(sb, ";");
+        }
+        sb_push_line(sb, "};");
+    }
+    sb_push_line(sb, "");
+
+    // 5. Monomorphized Vec<T> helpers
+    for vt in vec_types {
+        cg_emit_vec_impl(sb, vt);
+        sb_push_line(sb, "");
+    }
+
+    // 6. Monomorphized Map<K,V> helpers
+    for mt in map_types {
+        cg_emit_map_impl(sb, mt);
+        sb_push_line(sb, "");
+    }
+
+    // 7. Constants
+    for i in 0..p.consts.len {
+        let cd = p.consts[i];
+        sb_push(sb, "static const ");
+        sb_push(sb, cg_c_type(cd.type_name));
+        sb_push(sb, " ");
+        sb_push(sb, cd.name);
+        sb_push(sb, " = ");
+        cg_emit_expr(p, sb, cd.expr_id);
+        sb_push_line(sb, ";");
+    }
+    sb_push_line(sb, "");
+
+    // 8. Function forward declarations
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        let cname = fd.name;
+        if str_eq(cname, "main") { cname = "_cadl_user_main"; }
+        sb_push(sb, cg_c_type(fd.ret_type));
+        sb_push(sb, " ");
+        sb_push(sb, cname);
+        sb_push(sb, "(");
+        if fd.param_count == 0 {
+            sb_push(sb, "void");
+        } else {
+            for j in 0..fd.param_count {
+                if j > 0 { sb_push(sb, ", "); }
+                let pm = p.fn_params[fd.param_start + j];
+                sb_push(sb, cg_c_type(pm.type_name));
+                sb_push(sb, " ");
+                sb_push(sb, pm.name);
+            }
+        }
+        sb_push_line(sb, ");");
+    }
+    sb_push_line(sb, "");
+
+    // 9. Function definitions
+    let loop_counter = vec<i32>();
+    loop_counter.push(0);
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        let cname = fd.name;
+        if str_eq(cname, "main") { cname = "_cadl_user_main"; }
+        sb_push(sb, cg_c_type(fd.ret_type));
+        sb_push(sb, " ");
+        sb_push(sb, cname);
+        sb_push(sb, "(");
+        if fd.param_count == 0 {
+            sb_push(sb, "void");
+        } else {
+            for j in 0..fd.param_count {
+                if j > 0 { sb_push(sb, ", "); }
+                let pm = p.fn_params[fd.param_start + j];
+                sb_push(sb, cg_c_type(pm.type_name));
+                sb_push(sb, " ");
+                sb_push(sb, pm.name);
+            }
+        }
+        sb_push_line(sb, ") {");
+        let body_n = p.nodes[fd.body_id];
+        for j in 0..body_n.child_count {
+            cg_emit_stmt(p, sb, p.child_ids[body_n.child_start + j], 1, loop_counter);
+        }
+        sb_push_line(sb, "}");
+        sb_push_line(sb, "");
+    }
+
+    // 10. C entry point wrapper
+    let main_ret = "void";
+    if p.fn_map.has("main") {
+        main_ret = p.fns[p.fn_map.get("main")].ret_type;
+    }
+    sb_push_line(sb, "int main(int argc, char **argv) {");
+    sb_push_line(sb, "    _cadl_argc = argc;");
+    sb_push_line(sb, "    _cadl_argv = argv;");
+    if str_eq(main_ret, "i32") {
+        sb_push_line(sb, "    return (int)_cadl_user_main();");
+    } else {
+        sb_push_line(sb, "    _cadl_user_main();");
+        sb_push_line(sb, "    return 0;");
+    }
+    sb_push_line(sb, "}");
+
+    let out = sb_to_str(sb);
+    sb_free(sb);
+    return out;
+}

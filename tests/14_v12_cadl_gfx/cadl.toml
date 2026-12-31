@@ -1,0 +1,6 @@
+[package]
+name = "cadl_gfx_test"
+version = "1.0.0"
+
+[dependencies]
+cadl-gfx = "1.0"

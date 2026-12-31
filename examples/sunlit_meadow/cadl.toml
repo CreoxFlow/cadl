@@ -1,0 +1,6 @@
+[package]
+name = "sunlit_meadow"
+version = "2.0.0"
+
+[dependencies]
+cadl-gfx = "1.0"

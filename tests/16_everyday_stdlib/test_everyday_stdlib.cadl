@@ -1,0 +1,80 @@
+// Everyday Stdlib & Ergonomics Test Suite (rand, conversions, math, len)
+
+fn main() {
+    // 1. Randomness (inclusive rand(min, max), swapped bounds, float, bool, chance)
+    rand_seed(42);
+    let mut seen_lo = false;
+    let mut seen_hi = false;
+    let mut i = 0;
+    while i < 200 {
+        let r = rand(1, 6);
+        assert(r >= 1 && r <= 6, "rand(1, 6) must be inclusive");
+        if r == 1 { seen_lo = true; }
+        if r == 6 { seen_hi = true; }
+        i = i + 1;
+    }
+    assert(seen_lo && seen_hi, "rand(1, 6) must hit both endpoints");
+
+    // Reversed args safely swapped
+    let rs = rand(10, 5);
+    assert(rs >= 5 && rs <= 10, "rand(10, 5) swaps bounds cleanly");
+    assert(rand(7, 7) == 7, "rand(7, 7) == 7");
+    assert(rand_int(100, 105) >= 100 && rand_int(100, 105) <= 105, "rand_int bounds");
+
+    let rf = rand_float();
+    assert(rf >= 0.0 && rf < 1.0, "rand_float in [0, 1)");
+    let rfr = rand_float_range(10.0, 20.0);
+    assert(rfr >= 10.0 && rfr <= 20.0, "rand_float_range bounds");
+    let _rb = rand_bool();
+    assert(rand_chance(1.0), "rand_chance(1.0) is true");
+    assert(!rand_chance(0.0), "rand_chance(0.0) is false");
+
+    // 2. Conversions & parsing
+    assert(to_str(42) == "42", "to_str(i32)");
+    assert(to_str(-99) == "-99", "to_str(-i32)");
+    assert(to_str(true) == "true", "to_str(true)");
+    assert(to_str(false) == "false", "to_str(false)");
+    assert(to_str("hi") == "hi", "to_str(str)");
+
+    assert(to_i32("123") == 123, "to_i32(str)");
+    assert(to_i64("9876543210") == 9876543210, "to_i64(str)");
+    assert(to_f32("3.5") > 3.49 && to_f32("3.5") < 3.51, "to_f32(str)");
+    assert(to_f64("2.25") > 2.24 && to_f64("2.25") < 2.26, "to_f64(str)");
+    assert(to_bool("yes") && to_bool("true") && to_bool("1"), "to_bool(str true)");
+    assert(!to_bool("no") && !to_bool("false") && !to_bool("0"), "to_bool(str false)");
+
+    assert(parse_int("  -77 ") == -77, "parse_int");
+    assert(parse_i64("5000000000") == 5000000000, "parse_i64");
+    assert(parse_float("1.5") > 1.49 && parse_float("1.5") < 1.51, "parse_float");
+    assert(parse_f64("9.75") > 9.74 && parse_f64("9.75") < 9.76, "parse_f64");
+    assert(parse_bool("Y") && !parse_bool("N"), "parse_bool");
+
+    // 3. Polymorphic math: abs, min, max, clamp_i32, pow, floor/ceil/round, sign, trig
+    assert(abs(-15) == 15 && abs(15) == 15, "abs(i32)");
+    assert(abs(-2.5) > 2.49 && abs(-2.5) < 2.51, "abs(f32)");
+    assert(min(3, 9) == 3 && max(3, 9) == 9, "min/max(i32)");
+    assert(min(2.5, -1.5) < -1.4 && max(2.5, -1.5) > 2.4, "min/max(f32)");
+    assert(clamp_i32(150, 0, 100) == 100 && clamp_i32(-5, 0, 100) == 0, "clamp_i32");
+    assert(pow_i32(2, 10) == 1024, "pow_i32(2, 10) == 1024");
+    assert(pow(3.0, 2.0) > 8.99 && pow(3.0, 2.0) < 9.01, "pow(3, 2) == 9");
+    assert(floor(3.9) == 3.0 && ceil(3.1) == 4.0 && round(3.6) == 4.0, "floor/ceil/round");
+    assert(sign(-5.0) == -1.0 && sign(0.0) == 0.0 && sign(5.0) == 1.0, "sign");
+    let rad = deg_to_rad(180.0);
+    assert(rad > 3.14 && rad < 3.15, "deg_to_rad(180) == pi");
+    let deg = rad_to_deg(rad);
+    assert(deg > 179.9 && deg < 180.1, "rad_to_deg(pi) == 180");
+    let _t = tan(0.0);
+
+    // 4. Polymorphic len(x)
+    assert(len("hello") == 5, "len(str)");
+    let mut v: vec<i32> = vec<i32>();
+    v.push(10);
+    v.push(20);
+    v.push(30);
+    assert(len(v) == 3, "len(vec)");
+    v.free();
+    let arr: [i32; 4] = [1, 2, 3, 4];
+    assert(len(arr) == 4, "len(array)");
+
+    println("EVERYDAY_STDLIB_PASSED");
+}

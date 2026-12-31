@@ -13,6 +13,8 @@ class ImportDecl:
     is_c_system: bool = False
     c_links: List[str] = field(default_factory=list)
     c_sources: List[str] = field(default_factory=list)
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class FromImportDecl:
@@ -20,6 +22,8 @@ class FromImportDecl:
     items: List[Tuple[str, Optional[str]]]  # [(orig_name, alias_or_none), ...]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class UseDecl:
@@ -28,6 +32,8 @@ class UseDecl:
     is_glob: bool
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class EnumDecl:
@@ -39,6 +45,8 @@ class EnumDecl:
     is_pub: bool = False
     is_c_import: bool = False
     c_is_typedef: bool = False
+    col: int = 0
+    end_col: int = 0
 
     def is_tagged(self) -> bool:
         return any(bool(ts) for ts in self.payloads.values())
@@ -54,6 +62,8 @@ class StructDecl:
     is_pub: bool = False
     is_c_import: bool = False
     c_is_typedef: bool = False
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class Param:
@@ -71,6 +81,8 @@ class TraitMethodSig:
     default_body: Optional[list]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class TraitDecl:
@@ -79,6 +91,8 @@ class TraitDecl:
     filename: str
     line: int
     is_pub: bool = False
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ImplDecl:
@@ -89,6 +103,8 @@ class ImplDecl:
     line: int
     type_params: List[str] = field(default_factory=list)
     type_bounds: Dict[str, List[str]] = field(default_factory=dict)
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ExternFnDecl:
@@ -99,6 +115,8 @@ class ExternFnDecl:
     filename: str
     line: int
     is_c_import: bool = False
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class FnDecl:
@@ -111,6 +129,8 @@ class FnDecl:
     type_params: List[str] = field(default_factory=list)
     type_bounds: Dict[str, List[str]] = field(default_factory=dict)
     is_pub: bool = False
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class LetStmt:
@@ -119,6 +139,8 @@ class LetStmt:
     expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class LetTupleStmt:
@@ -128,6 +150,8 @@ class LetTupleStmt:
     filename: str
     line: int
     tuple_type: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ArenaStmt:
@@ -136,6 +160,8 @@ class ArenaStmt:
     body: list
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class AssignStmt:
@@ -144,6 +170,8 @@ class AssignStmt:
     expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ForRangeStmt:
@@ -156,6 +184,8 @@ class ForRangeStmt:
     parallel: bool = False
     inclusive: bool = False
     label: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class WhileStmt:
@@ -164,6 +194,8 @@ class WhileStmt:
     filename: str
     line: int
     label: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ConstDecl:
@@ -173,6 +205,8 @@ class ConstDecl:
     filename: str
     line: int
     is_pub: bool = False
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class TypeAliasDecl:
@@ -181,6 +215,8 @@ class TypeAliasDecl:
     filename: str
     line: int
     is_pub: bool = False
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class IfStmt:
@@ -189,6 +225,8 @@ class IfStmt:
     else_body: Optional[list]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class IfLetStmt:
@@ -198,6 +236,8 @@ class IfLetStmt:
     else_body: Optional[list]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class MatchArm:
@@ -207,6 +247,8 @@ class MatchArm:
     line: int
     guard: Optional[object] = None
     alt_patterns: List[object] = field(default_factory=list)
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class MatchStmt:
@@ -214,24 +256,32 @@ class MatchStmt:
     arms: List[MatchArm]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ReturnStmt:
     expr: Optional[object]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class BreakStmt:
     filename: str
     line: int
     label: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ContinueStmt:
     filename: str
     line: int
     label: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ForInStmt:
@@ -242,6 +292,8 @@ class ForInStmt:
     line: int
     index_var: Optional[str] = None
     label: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -249,47 +301,63 @@ class DeferStmt:
     body: List[object]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ExprStmt:
     expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class IntLit:
     value: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class FloatLit:
     value: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class StrLit:
     value: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class BoolLit:
     value: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class NullLit:
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class Ident:
     name: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class EnumVariantExpr:
@@ -298,6 +366,8 @@ class EnumVariantExpr:
     filename: str
     line: int
     args: List[object] = field(default_factory=list)
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class SoaAlloc:
@@ -305,6 +375,8 @@ class SoaAlloc:
     count_expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class PoolAlloc:
@@ -312,6 +384,8 @@ class PoolAlloc:
     cap_expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -319,6 +393,8 @@ class VecAlloc:
     elem_type: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ChanAlloc:
@@ -326,6 +402,8 @@ class ChanAlloc:
     cap_expr: Optional[object]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class VecLit:
@@ -333,6 +411,8 @@ class VecLit:
     filename: str
     line: int
     elem_type: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ArrayRepeatLit:
@@ -341,12 +421,16 @@ class ArrayRepeatLit:
     filename: str
     line: int
     elem_type: Optional[str] = None
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class TupleLit:
     elems: List[object]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class FStrExpr:
@@ -354,6 +438,8 @@ class FStrExpr:
     filename: str
     line: int
     fmts: List[Optional[str]] = field(default_factory=list)
+    col: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -362,6 +448,8 @@ class MapAlloc:
     val_type: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class MethodCall:
@@ -371,18 +459,24 @@ class MethodCall:
     filename: str
     line: int
     named_args: List[Tuple[str, object]] = field(default_factory=list)
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class TryExpr:
     expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class SpawnExpr:
     body: List[object]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class ClosureExpr:
@@ -391,6 +485,8 @@ class ClosureExpr:
     is_block: bool
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class UnaryOp:
@@ -398,6 +494,8 @@ class UnaryOp:
     expr: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class BinOp:
@@ -406,6 +504,8 @@ class BinOp:
     right: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class StructLit:
@@ -413,6 +513,8 @@ class StructLit:
     fields: List[Tuple[str, object]]
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class CallExpr:
@@ -422,6 +524,8 @@ class CallExpr:
     line: int
     type_args: List[str] = field(default_factory=list)
     named_args: List[Tuple[str, object]] = field(default_factory=list)
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class IndirectCall:
@@ -429,6 +533,8 @@ class IndirectCall:
     args: list
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class FieldAccess:
@@ -436,6 +542,8 @@ class FieldAccess:
     field: str
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0
 
 @dataclass
 class IndexAccess:
@@ -443,3 +551,5 @@ class IndexAccess:
     index: object
     filename: str
     line: int
+    col: int = 0
+    end_col: int = 0

@@ -1,0 +1,11 @@
+// EXPECT ERROR: indirect stack reference 'let p = &x; return p;' escapes function scope
+fn bad_indirect_ref() -> ptr {
+    let x: i32 = 99;
+    let p: ptr = &x;
+    return p;
+}
+
+fn main() {
+    let p: ptr = bad_indirect_ref();
+    print(p);
+}

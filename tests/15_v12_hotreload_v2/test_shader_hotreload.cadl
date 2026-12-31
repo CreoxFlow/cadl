@@ -1,0 +1,64 @@
+// CADL v12 Phase 2B — Headless GLSL 330+ Live Shader Hot-Reload & Safe Fallback Test
+import cadl_gfx as gfx;
+
+fn main() {
+    let ok = gfx.init_headless(640, 480);
+    assert(ok == 1, "gfx.init_headless must succeed");
+
+    let vpath = "_tmp_hot_pbr.vert";
+    let fpath = "_tmp_hot_pbr.frag";
+
+    let vert_src = "#version 330 core\nlayout(location=0) in vec3 aPos;\nvoid main(){ gl_Position = vec4(aPos, 1.0); }\n";
+    let frag_v1  = "#version 330 core\nout vec4 FragColor;\nvoid main(){ FragColor = vec4(0.2, 0.6, 0.9, 1.0); }\n";
+    let frag_v2  = "#version 330 core\nout vec4 FragColor;\nvoid main(){ FragColor = vec4(0.95, 0.45, 0.15, 1.0); /* warm edit */ }\n";
+    let frag_bad = "#version 330 core\nout vec4 FragColor;\nvoid main(){ FragColor = vec4(1.0, 0.0, 0.0, 1.0); \n"; // missing closing brace!
+    let frag_v3  = "#version 330 core\nout vec4 FragColor;\nvoid main(){ FragColor = vec4(0.15, 0.92, 0.45, 1.0); /* recovered */ }\n";
+
+    assert(file_write(vpath, vert_src), "write temp vert shader");
+    assert(file_write(fpath, frag_v1),  "write temp frag shader v1");
+
+    let sid = gfx.load_shader_files(vpath, fpath);
+    assert(sid >= 0, "load_shader_files must return valid shader id");
+    assert(gfx.use_pbr_shader(sid), "use_pbr_shader must accept file-backed shader");
+    assert(gfx.shader_reload_count(sid) == 0, "initial reload_count == 0");
+    assert(gfx.shader_error_count(sid) == 0,  "initial error_count == 0");
+
+    // 1. No-op poll when unchanged
+    let r0 = gfx.hot_reload_all_shaders();
+    assert(r0 == 0, "unchanged shader must not trigger reload");
+
+    // 2. Valid live edit -> must reload in < 100ms
+    assert(file_write(fpath, frag_v2), "write temp frag shader v2");
+    let t0 = time_ms();
+    let r1 = gfx.hot_reload_all_shaders();
+    let dt = time_ms() - t0;
+    assert(r1 == 1, "valid edit must reload exactly 1 shader");
+    assert(dt < 100.0, "shader hot-reload must complete in < 100ms");
+    assert(gfx.shader_reload_count(sid) == 1, "reload_count must increment to 1");
+    assert(gfx.shader_error_count(sid) == 0,  "error_count remains 0");
+    assert(str_len(gfx.shader_last_error(sid)) == 0, "last_error must be empty on success");
+
+    // 3. Broken GLSL edit -> safe fallback (preserves previous working shader)
+    assert(file_write(fpath, frag_bad), "write broken frag shader");
+    let r_bad = gfx.hot_reload_all_shaders();
+    assert(r_bad == 0, "broken shader must NOT report successful reload");
+    assert(gfx.shader_reload_count(sid) == 1, "safe fallback must preserve reload_count == 1");
+    assert(gfx.shader_error_count(sid) == 1,  "error_count must increment to 1");
+    assert(str_len(gfx.shader_last_error(sid)) > 0, "last_error must record compile failure reason");
+
+    // 4. Repeated poll on same broken file -> must NOT spam errors every frame
+    let r_bad2 = gfx.hot_reload_all_shaders();
+    assert(r_bad2 == 0, "unchanged broken shader must stay silent");
+    assert(gfx.shader_error_count(sid) == 1, "error_count must not spam on unchanged broken file");
+
+    // 5. Fix GLSL -> clean recovery
+    assert(file_write(fpath, frag_v3), "write recovered frag shader v3");
+    let r_rec = gfx.hot_reload_all_shaders();
+    assert(r_rec == 1, "recovered shader must hot-reload cleanly");
+    assert(gfx.shader_reload_count(sid) == 2, "reload_count must increment to 2");
+    assert(str_len(gfx.shader_last_error(sid)) == 0, "last_error must clear on recovery");
+
+    gfx.destroy_shader(sid);
+    gfx.shutdown();
+    println(f"SHADER_HOTRELOAD_TEST_PASSED (reload={dt:.2f}ms)");
+}

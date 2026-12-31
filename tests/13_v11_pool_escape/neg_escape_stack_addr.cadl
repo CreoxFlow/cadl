@@ -1,0 +1,10 @@
+// EXPECT ERROR: returning stack reference '&x' escapes function scope
+fn bad_ref() -> ptr {
+    let x: i32 = 42;
+    return &x;
+}
+
+fn main() {
+    let p: ptr = bad_ref();
+    print(p);
+}

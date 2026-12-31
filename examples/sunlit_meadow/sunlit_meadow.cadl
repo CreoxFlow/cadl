@@ -1,0 +1,324 @@
+// ============================================================================
+// CADL v12 Phase 2C — Next-Gen sunlit_meadow Showcase (OpenGL 3.3 Core)
+// Features:
+//   * 12,000 hardware-instanced GPU-swaying grass blades + 320 wildflowers
+//   * Full 24h atmospheric sky + glowing sun + moon + twinkling starfield + clouds
+//   * Real-time 2048x2048 PCF shadow mapping + rolling meadow terrain + lanterns
+//   * Live sub-100ms hot-reloadable GLSL shaders AND struct-safe gameplay DLL!
+// ============================================================================
+import cadl_gfx as gfx;
+
+struct GrassBlade {
+    x: f32,
+    y: f32,
+    z: f32,
+    rot: f32,
+    sx: f32,
+    sy: f32,
+    r: f32,
+    g: f32,
+    b: f32
+}
+
+struct TreeProp {
+    x: f32,
+    y: f32,
+    z: f32,
+    scale: f32
+}
+
+fn clamp01(v: f32) -> f32 {
+    return clamp(v, 0.0, 1.0);
+}
+
+fn setup_24h_atmosphere(hour: f32) {
+    // Sun angle: 6:00 = sunrise (0 rad), 12:00 = noon (pi/2), 18:00 = sunset (pi), 0:00 = midnight (-pi/2)
+    let ang = (hour - 6.0) * 0.26179938;
+    let sx = cos(ang) * 0.88;
+    let sy = sin(ang);
+    let sz = -0.38;
+
+    // Smooth day / twilight / night weights
+    let day_w = clamp01((sy + 0.08) * 2.2);
+    let dusk_w = clamp01(1.0 - abs(sy) * 3.8) * clamp01((sy + 0.22) * 4.0);
+
+    // Zenith color: deep midnight indigo -> rich sky blue
+    let zr = lerp(0.02, 0.14, day_w) + dusk_w * 0.18;
+    let zg = lerp(0.04, 0.36, day_w) + dusk_w * 0.08;
+    let zb = lerp(0.11, 0.78, day_w) - dusk_w * 0.10;
+
+    // Horizon color: cool moonlight slate -> warm rose-gold sunrise/sunset -> soft daylight cyan
+    let hr = lerp(0.06, 0.62, day_w) + dusk_w * 0.38;
+    let hg = lerp(0.09, 0.78, day_w) + dusk_w * 0.12;
+    let hb = lerp(0.18, 0.94, day_w) - dusk_w * 0.32;
+
+    // Ground bounce
+    let gr = lerp(0.03, 0.18, day_w);
+    let gg = lerp(0.05, 0.24, day_w);
+    let gb = lerp(0.07, 0.14, day_w);
+
+    // Active directional light: sun during day, cool silver moon at night!
+    if sy >= -0.05 {
+        let lr = lerp(1.0, 1.0, day_w);
+        let lg = lerp(0.55, 0.96, day_w);
+        let lb = lerp(0.28, 0.88, day_w);
+        let lint = lerp(0.75, 2.85, day_w);
+        gfx.set_dir_light(-sx, -sy - 0.12, -sz, lr, lg, lb, lint, true);
+    } else {
+        // Moon is opposite the sun
+        let mx = -sx;
+        let my = -sy;
+        let mz = -sz;
+        gfx.set_dir_light(-mx, -my - 0.12, -mz, 0.52, 0.66, 0.96, 0.62, true);
+    }
+
+    gfx.draw_sky_dome(zr, zg, zb, hr, hg, hb, gr, gg, gb, sx, sy, sz, lerp(0.35, 1.45, day_w));
+}
+
+fn main() {
+    let ok = gfx.init("CADL v12 — Next-Gen Sunlit Meadow (12,000+ Grass Blades | 24h Sky | Live Hot-Reload)", 1280, 720);
+    if ok == 0 {
+        println("Failed to initialize cadl-gfx OpenGL 3.3 Core window.");
+        return;
+    }
+
+    // Load live hot-reloadable GLSL 330+ shaders
+    let mut sh_dir = "shaders";
+    if !file_exists("shaders/sky.vert") && file_exists("examples/sunlit_meadow/shaders/sky.vert") {
+        sh_dir = "examples/sunlit_meadow/shaders";
+    }
+    let sky_sh = gfx.load_shader_files(f"{sh_dir}/sky.vert", f"{sh_dir}/sky.frag");
+    if sky_sh >= 0 { gfx.use_sky_shader(sky_sh); }
+    let pbr_sh = gfx.load_shader_files(f"{sh_dir}/meadow_pbr.vert", f"{sh_dir}/meadow_pbr.frag");
+    if pbr_sh >= 0 { gfx.use_pbr_shader(pbr_sh); }
+
+    // Optional live hot-reloadable gameplay module (works standalone too!)
+    let mut logic_path = "./libmeadow_logic.so";
+    if file_exists("meadow_logic.dll") {
+        logic_path = "meadow_logic.dll";
+    }
+    let mut logic_lib: ptr = hot_open(logic_path);
+    let mut has_hot_logic = hot_version(logic_lib) >= 1;
+    if has_hot_logic {
+        println(f"[sunlit_meadow] Live hot-logic connected ({logic_path}) — edit meadow_logic.cadl & save!");
+    } else {
+        println("[sunlit_meadow] Running standalone (use `cadlc watch --hot meadow_logic.cadl --host sunlit_meadow.cadl` for live DLL reload)");
+    }
+    let hot_st = hot_state_alloc(8);
+
+    // Build procedural OpenGL 3.3 Core VAO/VBO/EBO meshes
+    let hill_amp: f32 = 2.6;
+    let terrain_mesh = gfx.create_meadow_terrain(110.0, 96, hill_amp);
+    let blade_mesh   = gfx.create_grass_blade(0.11, 0.72);
+    let flower_mesh  = gfx.create_grass_blade(0.16, 0.56);
+    let trunk_mesh   = gfx.create_cylinder(0.28, 2.6, 10);
+    let canopy_mesh  = gfx.create_cone(1.65, 3.2, 12);
+    let rock_mesh    = gfx.create_sphere(0.85, 8, 12);
+    let lantern_mesh = gfx.create_sphere(0.24, 10, 14);
+    let post_mesh    = gfx.create_cylinder(0.09, 2.1, 8);
+
+    // Generate 12,000 instanced grass blades distributed organically across the rolling meadow
+    rand_seed(2026);
+    let grass_count: i32 = 12000;
+    let mut grass: vec<GrassBlade> = vec<GrassBlade>();
+    let mut i: i32 = 0;
+    while i < grass_count {
+        // Golden-angle disk distribution for lush density near camera & smooth spread to hills
+        let fi = to_f32(i) + 0.5;
+        let radius = sqrt(fi / to_f32(grass_count)) * 34.0 + rand_float_range(-0.35, 0.35);
+        let theta = fi * 2.3999632 + rand_float_range(-0.12, 0.12);
+        let gx = cos(theta) * radius;
+        let gz = sin(theta) * radius;
+        let gy = gfx.meadow_height(gx, gz, hill_amp) - 0.04;
+        let hue = rand_float();
+        grass.push(GrassBlade {
+            x: gx, y: gy, z: gz,
+            rot: rand_float_range(0.0, 6.28318),
+            sx: rand_float_range(0.75, 1.35),
+            sy: rand_float_range(0.65, 1.55),
+            r: lerp(0.16, 0.42, hue),
+            g: lerp(0.46, 0.72, hue),
+            b: lerp(0.10, 0.22, hue)
+        });
+        i = i + 1;
+    }
+
+    // Generate 320 wildflowers
+    let flower_count: i32 = 320;
+    let mut flowers: vec<GrassBlade> = vec<GrassBlade>();
+    let mut fi2: i32 = 0;
+    while fi2 < flower_count {
+        let ang = rand_float_range(0.0, 6.28318);
+        let rad = sqrt(rand_float()) * 24.0 + 1.5;
+        let fx = cos(ang) * rad;
+        let fz = sin(ang) * rad;
+        let fy = gfx.meadow_height(fx, fz, hill_amp) - 0.02;
+        let kind = rand(0, 3);
+        let mut fr: f32 = 0.98;
+        let mut fg: f32 = 0.84;
+        let mut fb: f32 = 0.22;
+        if kind == 1 { fr = 0.86; fg = 0.42; fb = 0.92; }
+        if kind == 2 { fr = 0.96; fg = 0.36; fb = 0.32; }
+        if kind == 3 { fr = 0.52; fg = 0.78; fb = 0.98; }
+        flowers.push(GrassBlade {
+            x: fx, y: fy, z: fz,
+            rot: rand_float_range(0.0, 6.28318),
+            sx: 1.15, sy: rand_float_range(0.85, 1.25),
+            r: fr, g: fg, b: fb
+        });
+        fi2 = fi2 + 1;
+    }
+
+    // Ring of 18 pine trees framing the sunlit meadow
+    let mut trees: vec<TreeProp> = vec<TreeProp>();
+    let mut ti: i32 = 0;
+    while ti < 18 {
+        let tang = to_f32(ti) * 0.349065 + rand_float_range(-0.1, 0.1);
+        let trad = rand_float_range(21.0, 33.0);
+        let tx = cos(tang) * trad;
+        let tz = sin(tang) * trad;
+        let ty = gfx.meadow_height(tx, tz, hill_amp) - 0.15;
+        trees.push(TreeProp { x: tx, y: ty, z: tz, scale: rand_float_range(0.85, 1.45) });
+        ti = ti + 1;
+    }
+
+    // 4 meadow lanterns around the central clearing
+    let mut lantern_x: [f32; 4] = [ 5.5, -5.5,  5.5, -5.5];
+    let mut lantern_z: [f32; 4] = [ 5.5,  5.5, -5.5, -5.5];
+
+    println("[sunlit_meadow] OpenGL 3.3 Core ready — 12,000 grass blades, 320 wildflowers, 24h sky, live hot-reload!");
+    println("[sunlit_meadow] Tip: edit shaders/sky.frag or shaders/meadow_pbr.frag while running for instant GPU swap!");
+
+    let mut day_hour: f32 = 7.5;
+    let mut sim_time: f32 = 0.0;
+    let mut wind: f32 = 0.34;
+    let mut cam_angle: f32 = 0.4;
+    let mut cam_radius: f32 = 17.5;
+    let mut cam_height: f32 = 4.8;
+    let mut last_t = clock_ms();
+    let mut frame: i32 = 0;
+
+    while gfx.poll_events() {
+        let now_t = clock_ms();
+        let mut dt = to_f32((now_t - last_t) * 0.001);
+        last_t = now_t;
+        if dt <= 0.0 || dt > 0.1 { dt = 0.0166; }
+
+        // 1. Sub-100ms live GLSL shader hot-reload (sky + meadow PBR)
+        let sh_swapped = gfx.hot_reload_all_shaders();
+        if sh_swapped > 0 {
+            println(f"[sunlit_meadow] Live-reloaded {sh_swapped} shader(s)!");
+        }
+
+        // 2. Optional live struct-safe gameplay DLL hot-reload
+        if has_hot_logic {
+            let reloaded = hot_reload(logic_lib);
+            hot_call_state(logic_lib, "meadow_step", hot_st, dt);
+            if reloaded {
+                let w_now = hot_state_get_field_f32(hot_st, "wind_strength");
+                let ds_now = hot_state_get_field_f32(hot_st, "day_speed");
+                println(f"[sunlit_meadow] Hot-reloaded meadow_logic v{hot_version(logic_lib)} (wind={w_now:.2f}, day_speed={ds_now:.2f}, schema v{hot_state_version(hot_st)})");
+            }
+            day_hour   = hot_state_get_field_f32(hot_st, "day_hour");
+            sim_time   = hot_state_get_field_f32(hot_st, "sim_time");
+            wind       = hot_state_get_field_f32(hot_st, "wind_strength");
+            cam_angle  = hot_state_get_field_f32(hot_st, "cam_angle");
+            cam_radius = hot_state_get_field_f32(hot_st, "cam_radius");
+            cam_height = hot_state_get_field_f32(hot_st, "cam_height");
+        } else {
+            sim_time = sim_time + dt;
+            day_hour = day_hour + dt * 0.45;
+            if day_hour >= 24.0 { day_hour = day_hour - 24.0; }
+            cam_angle = cam_angle + dt * 0.14;
+        }
+
+        // 3. Camera & environment uniforms
+        let ex = cos(cam_angle) * cam_radius;
+        let ez = sin(cam_angle) * cam_radius;
+        let ey = gfx.meadow_height(ex, ez, hill_amp) + cam_height;
+        gfx.set_camera(ex, ey, ez, 0.0, 1.4, 0.0, 56.0);
+        gfx.set_env(sim_time, wind, day_hour);
+
+        // Compute sun elevation for lantern auto-glow at dusk/night
+        let sun_y = sin((day_hour - 6.0) * 0.26179938);
+        let lantern_glow = clamp01((-sun_y + 0.15) * 2.5) * 2.4;
+
+        // 4. Begin frame + update 24h sun/moon directional light + sky dome
+        gfx.begin_frame(0.05, 0.08, 0.14);
+        setup_24h_atmosphere(day_hour);
+
+        // 5. Real-Time 2048x2048 PCF Shadow Pass (terrain + pine trees)
+        gfx.begin_shadow_pass();
+        gfx.draw_mesh(terrain_mesh, 0.0, 0.0, 0.0, 0.0, 1.0, 0.26, 0.42, 0.18, 0.0, 0.92);
+        let mut t_idx: i32 = 0;
+        while t_idx < len(trees) {
+            let tr = trees[t_idx];
+            gfx.draw_mesh(trunk_mesh, tr.x, tr.y, tr.z, 0.0, tr.scale, 0.34, 0.22, 0.13, 0.0, 0.9);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 1.8 * tr.scale, tr.z, 0.0, tr.scale * 1.15, 0.11, 0.30, 0.15, 0.0, 0.82);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 3.4 * tr.scale, tr.z, 0.5, tr.scale * 0.85, 0.13, 0.34, 0.17, 0.0, 0.80);
+            t_idx = t_idx + 1;
+        }
+        gfx.end_shadow_pass();
+
+        // Rolling Meadow Terrain
+        gfx.draw_mesh(terrain_mesh, 0.0, 0.0, 0.0, 0.0, 1.0, 0.24, 0.40, 0.16, 0.0, 0.94);
+
+        // Pine Trees (trunks + 3-tier conifer cones)
+        t_idx = 0;
+        while t_idx < len(trees) {
+            let tr = trees[t_idx];
+            gfx.draw_mesh(trunk_mesh,  tr.x, tr.y, tr.z, 0.0, tr.scale, 0.34, 0.22, 0.13, 0.0, 0.92);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 1.6 * tr.scale, tr.z, 0.0, tr.scale * 1.15, 0.10, 0.28, 0.14, 0.0, 0.85);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 3.1 * tr.scale, tr.z, 0.7, tr.scale * 0.88, 0.12, 0.33, 0.16, 0.0, 0.82);
+            gfx.draw_mesh(canopy_mesh, tr.x, tr.y + 4.4 * tr.scale, tr.z, 1.4, tr.scale * 0.58, 0.15, 0.38, 0.18, 0.0, 0.80);
+            t_idx = t_idx + 1;
+        }
+
+        // Mossy meadow boulders
+        gfx.draw_mesh_ex(rock_mesh, -7.2, gfx.meadow_height(-7.2, 3.1, hill_amp) + 0.3, 3.1, 0.4, 1.5, 0.9, 1.2, 0.42, 0.45, 0.44, 0.05, 0.88, 0.0);
+        gfx.draw_mesh_ex(rock_mesh,  8.4, gfx.meadow_height( 8.4,-4.2, hill_amp) + 0.2, -4.2, 1.2, 1.2, 0.75, 1.4, 0.38, 0.42, 0.40, 0.05, 0.90, 0.0);
+
+        // Meadow Lantern Posts (warm golden glow ramps up automatically at sunset & night!)
+        let mut li: i32 = 0;
+        while li < 4 {
+            let lx = lantern_x[li];
+            let lz = lantern_z[li];
+            let ly = gfx.meadow_height(lx, lz, hill_amp);
+            gfx.draw_mesh(post_mesh, lx, ly, lz, 0.0, 1.0, 0.26, 0.24, 0.22, 0.25, 0.75);
+            gfx.draw_mesh_ex(lantern_mesh, lx, ly + 2.22, lz, 0.0, 1.0, 1.0, 1.0, 1.0, 0.76, 0.34, 0.0, 0.25, lantern_glow);
+            li = li + 1;
+        }
+
+        // 6. 12,000 Hardware-Instanced Swaying Grass Blades (1 single GPU draw call, double-sided!)
+        gfx.set_cull_face(false);
+        gfx.instance_begin(blade_mesh);
+        let mut gi: i32 = 0;
+        while gi < len(grass) {
+            let g = grass[gi];
+            gfx.instance_push(g.x, g.y, g.z, g.rot, g.sx, g.sy, g.sx, g.r, g.g, g.b);
+            gi = gi + 1;
+        }
+        gfx.instance_flush(1.0, 1.0, 1.0, 0.0, 0.68);
+
+        // 320 Instanced Meadow Wildflowers (1 single GPU draw call)
+        gfx.instance_begin(flower_mesh);
+        let mut fwi: i32 = 0;
+        while fwi < len(flowers) {
+            let fl = flowers[fwi];
+            gfx.instance_push(fl.x, fl.y, fl.z, fl.rot, fl.sx, fl.sy, fl.sx, fl.r, fl.g, fl.b);
+            fwi = fwi + 1;
+        }
+        gfx.instance_flush(1.0, 1.0, 1.0, 0.0, 0.52);
+        gfx.set_cull_face(true);
+
+        gfx.end_frame();
+        frame = frame + 1;
+    }
+
+    grass.free();
+    flowers.free();
+    trees.free();
+    if has_hot_logic { hot_close(logic_lib); }
+    hot_state_free(hot_st);
+    gfx.shutdown();
+}

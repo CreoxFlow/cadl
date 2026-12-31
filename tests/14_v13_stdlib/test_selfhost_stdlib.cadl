@@ -1,0 +1,219 @@
+// CADL v13 Phase 3B: Self-Hosting Stdlib Audit Native Test Suite
+// Verifies fs, path, process, env, CLI args, byte/char lexer ops, StringBuilder, vec<T>, and map<K, V>.
+
+fn test_fs_and_path() {
+    let base = fs_temp_dir();
+    assert(str_len(base) > 0, "fs_temp_dir must be non-empty");
+    assert(path_is_abs(base), "fs_temp_dir should be absolute");
+
+    let cur = cwd();
+    assert(str_len(cur) > 0, "cwd must be non-empty");
+    assert(path_is_abs(cur), "cwd should be absolute");
+
+    // Path normalization & stem
+    assert(str_eq(path_stem("/a/b/sunlit_meadow.cadl"), "sunlit_meadow"), "path_stem");
+    assert(str_eq(path_stem("Makefile"), "Makefile"), "path_stem no ext");
+    assert(str_eq(path_normalize("a/b/../c/./d.cadl"), "a/c/d.cadl"), "path_normalize relative");
+    assert(str_eq(path_normalize("/usr/local/../bin/./cadlc"), "/usr/bin/cadlc"), "path_normalize abs");
+    assert(!path_is_abs("src/main.cadl"), "relative path is not abs");
+
+    // Nested directory creation + file metadata + copy + rename + delete
+    let root = path_join(base, "cadl_v13_3b_test_dir");
+    let nested = path_join(path_join(root, "sub1"), "sub2");
+    assert(dir_create_all(nested), "dir_create_all nested");
+    assert(fs_is_dir(nested), "fs_is_dir true");
+    assert(!fs_is_file(nested), "fs_is_file false on dir");
+
+    let f1 = path_join(nested, "hello.txt");
+    let f2 = path_join(nested, "hello_copy.txt");
+    let f3 = path_join(nested, "hello_renamed.txt");
+    assert(file_write(f1, "hello cadl v13!"), "file_write");
+    assert(fs_is_file(f1), "fs_is_file true");
+    assert(!fs_is_dir(f1), "fs_is_dir false on file");
+    assert(file_size(f1) == 15, "file_size exact");
+    assert(file_mtime(f1) > 1000000000, "file_mtime valid unix timestamp");
+
+    let abs_f1 = path_abs(f1);
+    assert(path_is_abs(abs_f1), "path_abs returns absolute path");
+    assert(str_ends_with(abs_f1, "hello.txt"), "path_abs preserves filename");
+
+    assert(file_copy(f1, f2), "file_copy");
+    assert(str_eq(file_read(f2), "hello cadl v13!"), "file_copy content");
+    assert(file_rename(f2, f3), "file_rename");
+    assert(!file_exists(f2), "old file gone after rename");
+    assert(file_exists(f3), "new file exists after rename");
+    assert(str_eq(file_read(f3), "hello cadl v13!"), "renamed content intact");
+
+    // Cleanup
+    assert(file_delete(f1), "delete f1");
+    assert(file_delete(f3), "delete f3");
+    assert(dir_delete(nested), "rmdir sub2");
+    assert(dir_delete(path_join(root, "sub1")), "rmdir sub1");
+    assert(dir_delete(root), "rmdir root");
+}
+
+fn test_process_env_and_args() {
+    // CLI args
+    let argv = args_all();
+    assert(argv.len == arg_count(), "args_all matches arg_count");
+    assert(argv.len >= 1, "at least argv[0]");
+    assert(str_eq(argv.first(), arg_get(0)), "argv[0] matches arg_get(0)");
+
+    // Environment variables
+    assert(env_set("CADL_V13_TEST_VAR", "self_host_ok"), "env_set");
+    assert(env_has("CADL_V13_TEST_VAR"), "env_has true");
+    assert(str_eq(env_get("CADL_V13_TEST_VAR"), "self_host_ok"), "env_get roundtrip");
+    assert(!env_has("CADL_V13_DEFINITELY_UNSET_99999"), "env_has false");
+
+    // PATH lookup (gcc or clang should be present)
+    let cc = which("gcc");
+    if str_len(cc) == 0 {
+        cc = which("clang");
+    }
+    assert(str_len(cc) > 0, "which finds C compiler on PATH");
+    assert(fs_is_file(cc), "which result is an existing file");
+
+    // Process execution & stdout capture
+    let rc = proc_run("echo cadl_proc_ok");
+    assert(rc == 0, "proc_run returns 0");
+
+    let out = str_trim(proc_exec("echo cadl_capture_42"));
+    assert(str_eq(out, "cadl_capture_42"), "proc_exec captures stdout");
+
+    let cmd_args = vec<str>();
+    cmd_args.push(cc);
+    cmd_args.push("--version");
+    let rc2 = proc_exec_args(cmd_args);
+    assert(rc2 == 0, "proc_exec_args invokes C compiler cleanly");
+
+    // stderr helpers (verify callable without crashing)
+    eprint("");
+    eprintln("");
+}
+
+fn test_lexer_bytes_and_string_builder() {
+    // O(1) byte & char classification (mini-lexer scan)
+    let src = "let x1 = 0xFF;";
+    assert(str_byte_at(src, 0) == 108, "'l' == 108");
+    assert(str_byte_at(src, 999) == -1, "out-of-bounds byte is -1");
+    assert(str_eq(str_from_byte(65), "A"), "str_from_byte(65) == 'A'");
+    assert(str_index_of_from("abc abc abc", "abc", 1) == 4, "str_index_of_from");
+    assert(str_index_of_from("abc abc abc", "abc", 5) == 8, "str_index_of_from 2");
+
+    assert(char_is_alpha(str_byte_at("foo", 0)), "alpha");
+    assert(char_is_alpha(str_byte_at("_bar", 0)), "underscore is alpha");
+    assert(char_is_digit(str_byte_at("9", 0)), "digit");
+    assert(char_is_alnum(str_byte_at("x1", 1)), "alnum");
+    assert(char_is_space(str_byte_at(" \t\n", 1)), "space");
+    assert(char_is_hex(str_byte_at("0xFF", 2)), "hex");
+    assert(!char_is_hex(str_byte_at("z", 0)), "non-hex");
+
+    // O(n) StringBuilder codegen simulation
+    let sb = sb_with_cap(64);
+    sb_push_line(sb, "#include <stdio.h>");
+    sb_push(sb, "int x = ");
+    sb_push_i32(sb, 42);
+    sb_push_byte(sb, 59); // ';'
+    sb_push_line(sb, "");
+    sb_push(sb, "long long y = ");
+    sb_push_i64(sb, 9000000000);
+    sb_push_line(sb, ";");
+    assert(sb_len(sb) > 30, "sb_len positive");
+
+    let code = sb_to_str(sb);
+    assert(str_contains(code, "int x = 42;"), "sb generated int x");
+    assert(str_contains(code, "long long y = 9000000000;"), "sb generated i64");
+
+    sb_clear(sb);
+    assert(sb_len(sb) == 0, "sb_clear resets length");
+    sb_push(sb, "fresh");
+    assert(str_eq(sb_to_str(sb), "fresh"), "sb reuse after clear");
+    sb_free(sb);
+}
+
+fn test_vec_and_map_ergonomics() {
+    // vec<i32> new methods
+    let v = vec<i32>();
+    assert(v.is_empty(), "new vec is_empty");
+    v.reserve(64);
+    assert(v.cap >= 64, "vec.reserve");
+    v.push(10);
+    v.push(20);
+    v.push(30);
+    assert(!v.is_empty(), "non-empty vec");
+    assert(v.first() == 10, "vec.first");
+    assert(v.last() == 30, "vec.last");
+
+    let v2 = vec<i32>();
+    v2.push(40);
+    v2.push(50);
+    v.extend(v2);
+    assert(v.len == 5, "vec.extend len");
+    assert(v.last() == 50, "vec.extend last");
+
+    let rem = v.remove(1); // removes 20 -> [10, 30, 40, 50]
+    assert(rem == 20 && v.len == 4 && v[1] == 30, "vec.remove ordered");
+
+    let srem = v.swap_remove(0); // swaps 50 into 0 -> [50, 30, 40]
+    assert(srem == 10 && v.len == 3 && v[0] == 50, "vec.swap_remove");
+
+    v.reverse(); // [40, 30, 50]
+    assert(v[0] == 40 && v[1] == 30 && v[2] == 50, "vec.reverse");
+
+    // vec<str> new methods
+    let sv = vec<str>();
+    assert(sv.is_empty(), "vec<str> is_empty");
+    sv.push("a");
+    sv.push("b");
+    sv.push("c");
+    sv.reverse();
+    assert(str_eq(sv.first(), "c") && str_eq(sv.last(), "a"), "vec<str> reverse/first/last");
+
+    // map<str, i32>: is_empty, get_or, keys, values
+    let sym = map<str, i32>();
+    assert(sym.is_empty(), "new map is_empty");
+    sym.set("alpha", 1);
+    sym.set("beta", 2);
+    sym.set("gamma", 3);
+    assert(!sym.is_empty(), "non-empty map");
+    assert(sym.get_or("beta", -1) == 2, "map.get_or hit");
+    assert(sym.get_or("missing", -1) == -1, "map.get_or miss");
+
+    let ks = sym.keys();
+    let vs = sym.values();
+    assert(ks.len == 3 && vs.len == 3, "map.keys/values len");
+    let vsum: i32 = 0;
+    for val in vs {
+        vsum = vsum + val;
+    }
+    assert(vsum == 6, "map.values sum == 6");
+
+    // Generalized integer-keyed map<i32, str> (e.g. token ID -> name, AST node ID -> type)
+    let id_map = map<i32, str>();
+    assert(id_map.is_empty(), "map<i32, str> is_empty");
+    id_map.set(100, "IDENT");
+    id_map.set(200, "FN");
+    id_map.set(300, "STRUCT");
+    assert(id_map.has(200), "map<i32, str>.has");
+    assert(str_eq(id_map.get(200), "FN"), "map<i32, str>.get");
+    assert(str_eq(id_map.get_or(999, "UNKNOWN"), "UNKNOWN"), "map<i32, str>.get_or");
+    assert(id_map.del(100), "map<i32, str>.del");
+    assert(!id_map.has(100) && id_map.len == 2, "map<i32, str> after del");
+
+    let iks = id_map.keys();
+    assert(iks.len == 2, "map<i32, str>.keys len");
+    let ksum: i32 = 0;
+    for k in iks {
+        ksum = ksum + k;
+    }
+    assert(ksum == 500, "map<i32, str>.keys sum == 500");
+}
+
+fn main() -> i32 {
+    test_fs_and_path();
+    test_process_env_and_args();
+    test_lexer_bytes_and_string_builder();
+    test_vec_and_map_ergonomics();
+    println("PASS: CADL v13 Phase 3B self-hosting stdlib audit (fs, path, process, sb, vec, map<K,V>)");
+    return 0;
+}

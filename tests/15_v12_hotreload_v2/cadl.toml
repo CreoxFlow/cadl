@@ -1,0 +1,6 @@
+[package]
+name = "cadl_v12_hotreload_v2"
+version = "1.0.0"
+
+[dependencies]
+cadl-gfx = "1.0"

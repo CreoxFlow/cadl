@@ -56,21 +56,45 @@ class TypeChecker:
 
         for e in enums:
             if e.name in self.enums:
-                raise CadlError(f"Duplicate enum '{e.name}'", e.filename, e.line)
+                prev = self.enums[e.name]
+                raise CadlError(
+                    f"Duplicate enum '{e.name}'", e.filename, e.line,
+                    f"Rename one of the '{e.name}' enum declarations.",
+                    code="E0104", focus=e.name, label="redefined here",
+                    notes=[(prev.filename, prev.line, 0, 0, f"note: previous definition of enum '{e.name}' here")],
+                )
             self.enums[e.name] = e
         for s in structs:
             if s.name in self.structs:
-                raise CadlError(f"Duplicate struct '{s.name}'", s.filename, s.line)
+                prev = self.structs[s.name]
+                raise CadlError(
+                    f"Duplicate struct '{s.name}'", s.filename, s.line,
+                    f"Rename one of the '{s.name}' struct declarations.",
+                    code="E0104", focus=s.name, label="redefined here",
+                    notes=[(prev.filename, prev.line, 0, 0, f"note: previous definition of struct '{s.name}' here")],
+                )
             self.structs[s.name] = s
         for ex in externs:
             self.externs[ex.name] = ex
         for fn in funcs:
             if fn.name in self.funcs:
-                raise CadlError(f"Duplicate function '{fn.name}'", fn.filename, fn.line)
+                prev = self.funcs[fn.name]
+                raise CadlError(
+                    f"Duplicate function '{fn.name}'", fn.filename, fn.line,
+                    f"Rename or remove the duplicate 'fn {fn.name}' definition.",
+                    code="E0104", focus=fn.name, label="redefined here",
+                    notes=[(prev.filename, prev.line, 0, 0, f"note: previous definition of function '{fn.name}' here")],
+                )
             self.funcs[fn.name] = fn
         for tr in (traits or []):
             if tr.name in self.traits:
-                raise CadlError(f"Duplicate trait '{tr.name}'", tr.filename, tr.line)
+                prev = self.traits[tr.name]
+                raise CadlError(
+                    f"Duplicate trait '{tr.name}'", tr.filename, tr.line,
+                    f"Rename one of the '{tr.name}' trait declarations.",
+                    code="E0104", focus=tr.name, label="redefined here",
+                    notes=[(prev.filename, prev.line, 0, 0, f"note: previous definition of trait '{tr.name}' here")],
+                )
             self.traits[tr.name] = tr
         self.trait_impls: Dict[str, Set[str]] = {}
         for imp in self.impls:
@@ -86,9 +110,9 @@ class TypeChecker:
         if t.startswith("soa<") and t.endswith(">"):
             return t[4:-1] in self.structs
         if t.startswith("pool<") and t.endswith(">"):
-            return t[5:-1] in self.structs
+            return self.is_valid_type(t[5:-1])
         if t.startswith("handle<") and t.endswith(">"):
-            return t[7:-1] in self.structs
+            return self.is_valid_type(t[7:-1])
         if t.startswith("vec<") and t.endswith(">"):
             return self.is_valid_type(t[4:-1])
         if t.startswith("chan<") and t.endswith(">"):
@@ -100,7 +124,7 @@ class TypeChecker:
             inner = t[4:-1]
             if "," in inner:
                 kt, vt = inner.split(",", 1)
-                return kt == "str" and self.is_valid_type(vt)
+                return kt in ("str", "i32", "i64", "u32", "u64") and self.is_valid_type(vt)
             return False
         if t.startswith("Option<") and t.endswith(">"):
             return self.is_valid_type(t[7:-1])
@@ -160,20 +184,127 @@ class TypeChecker:
             return self.consts[name]
         return None
 
+    def _suggest_type_name(self, bad: str) -> str:
+        aliases = {
+            "int": "i32", "int32": "i32", "int64": "i64", "long": "i64",
+            "float": "f32", "float32": "f32", "double": "f64", "float64": "f64",
+            "string": "str", "String": "str", "boolean": "bool", "char": "u8",
+        }
+        if bad in aliases:
+            return f"Did you mean '{aliases[bad]}'? CADL uses '{aliases[bad]}' instead of '{bad}'."
+        all_types = list(PRIMITIVE_TYPES) + list(self.structs.keys()) + list(self.enums.keys()) + list(self.traits.keys())
+        close = difflib.get_close_matches(bad, all_types, n=1)
+        if close:
+            return f"Did you mean '{close[0]}'?"
+        return "Check the spelling or define this struct/enum/type alias before using it."
+
+    def _suggest_type_conversion(self, expected: str, actual: str) -> str:
+        if expected == "f32" and actual in ("i32", "i64"):
+            return "Convert explicitly with 'to_f32(...)' or use a decimal literal like '1.0'."
+        if expected == "f64" and actual in ("i32", "i64"):
+            return "Convert explicitly with 'to_f64(...)' or use a decimal literal."
+        if expected == "i32" and actual in ("f32", "f64"):
+            return "Convert explicitly with 'to_i32(...)'."
+        if expected == "i64" and actual in ("f32", "f64"):
+            return "Convert explicitly with 'to_i64(...)'."
+        if expected == "str" and actual in ("i32", "i64", "f32", "f64", "bool"):
+            return 'Convert explicitly with to_str(...) or use an interpolated string f"{...}".'
+        if expected == "i32" and actual == "str":
+            return "Parse the string with 'parse_i32(...)' or 'to_i32(...)'."
+        if expected == "i64" and actual == "str":
+            return "Parse the string with 'parse_i64(...)' or 'to_i64(...)'."
+        if expected in ("f32", "f64") and actual == "str":
+            return f"Parse the string with 'parse_{expected}(...)' or 'to_{expected}(...)'."
+        return ""
+
+    def _check_recursive_structs(self):
+        # Detect direct or mutual value recursion in structs (which would fail in C99 with incomplete type)
+        def direct_struct_deps(t: str) -> List[str]:
+            if t in self.structs:
+                return [t]
+            if _is_array_type(t):
+                et, _ = _split_array_type(t)
+                return direct_struct_deps(et)
+            if _is_tuple_type(t):
+                deps = []
+                for p in _split_tuple_types(t):
+                    deps.extend(direct_struct_deps(p))
+                return deps
+            if t.startswith("Option<") and t.endswith(">"):
+                return direct_struct_deps(t[7:-1])
+            if t.startswith("Result<") and t.endswith(">"):
+                deps = []
+                for p in _split_top_level_args(t[7:-1]):
+                    deps.extend(direct_struct_deps(p))
+                return deps
+            return []
+
+        visited: Set[str] = set()
+        visiting: List[str] = []
+
+        def dfs(sname: str):
+            if sname in visiting:
+                cycle = " -> ".join(visiting[visiting.index(sname):] + [sname])
+                sdecl = self.structs[sname]
+                raise CadlError(
+                    f"Recursive struct '{sname}' has infinite size ({cycle})",
+                    sdecl.filename, sdecl.line,
+                    f"Break the cycle using a 'Pool<{sname}>' + 'Handle<{sname}>', 'vec<{sname}>', or pointer 'ptr<{sname}>'.",
+                    code="E0314", focus=sname, label="recursive value type has infinite size",
+                )
+            if sname in visited:
+                return
+            visiting.append(sname)
+            sdecl = self.structs[sname]
+            for _, ft in sdecl.fields:
+                for dep in direct_struct_deps(ft):
+                    if dep in self.structs:
+                        dfs(dep)
+            visiting.pop()
+            visited.add(sname)
+
+        for sname in self.structs:
+            dfs(sname)
+
     def check_program(self, require_main: bool = True):
         if require_main and "main" not in self.funcs:
             raise CadlError(
                 "Missing entry point 'fn main()'",
-                hint="Every runnable CADL program needs a 'fn main() { ... }' function.",
+                hint="Add 'fn main() -> i32 { return 0; }' (or compile with '--shared' for a hot-reload library).",
+                code="E0312",
             )
 
+        for e in self.enums.values():
+            seen_v: Set[str] = set()
+            for v in e.variants:
+                if v in seen_v:
+                    raise CadlError(
+                        f"Duplicate variant '{v}' in enum '{e.name}'",
+                        e.filename, e.line,
+                        f"Remove or rename the duplicate variant '{v}'.",
+                        code="E0104", focus=v, label="duplicate enum variant",
+                    )
+                seen_v.add(v)
+
         for s in self.structs.values():
+            seen_f: Set[str] = set()
             for fname, ftype in s.fields:
+                if fname in seen_f:
+                    raise CadlError(
+                        f"Duplicate field '{fname}' in struct '{s.name}'",
+                        s.filename, s.line,
+                        f"Remove or rename the duplicate field '{fname}'.",
+                        code="E0104", focus=fname, label="duplicate struct field",
+                    )
+                seen_f.add(fname)
                 if not self.is_valid_type(ftype):
                     raise CadlError(
                         f"Unknown type '{ftype}' for field '{fname}' in struct '{s.name}'",
                         s.filename, s.line,
+                        self._suggest_type_name(ftype),
+                        code="E0203", focus=ftype, label="unknown type",
                     )
+        self._check_recursive_structs()
 
         for ex in self.externs.values():
             if not self.is_valid_type(ex.ret_type):
@@ -282,13 +413,28 @@ class TypeChecker:
     def check_fn(self, fn: FnDecl):
         self.current_fn = fn
         if not self.is_valid_type(fn.ret_type):
-            raise CadlError(f"Unknown return type '{fn.ret_type}' in function '{fn.name}'", fn.filename, fn.line)
+            raise CadlError(
+                f"Unknown return type '{fn.ret_type}' in function '{fn.name}'",
+                fn.filename, fn.line, self._suggest_type_name(fn.ret_type),
+                code="E0203", focus=fn.ret_type, label="unknown return type",
+            )
 
         self.scopes.append({})
         for p in fn.params:
             t = f"soa<{p.type_name}>" if p.is_soa else p.type_name
+            if p.name in self.scopes[-1]:
+                raise CadlError(
+                    f"Duplicate parameter '{p.name}' in function '{fn.name}'",
+                    fn.filename, fn.line,
+                    f"Rename one of the '{p.name}' parameters.",
+                    code="E0104", focus=p.name, label="duplicate parameter",
+                )
             if not self.is_valid_type(t):
-                raise CadlError(f"Unknown parameter type '{t}' for '{p.name}'", fn.filename, fn.line)
+                raise CadlError(
+                    f"Unknown parameter type '{t}' for '{p.name}'",
+                    fn.filename, fn.line, self._suggest_type_name(t),
+                    code="E0203", focus=t, label="unknown parameter type",
+                )
             self.scopes[-1][p.name] = t
 
         for stmt in fn.body:
@@ -304,21 +450,31 @@ class TypeChecker:
             self.expected_type = prev_exp
             if stmt.type_name:
                 if not self.is_valid_type(stmt.type_name):
-                    raise CadlError(f"Unknown type '{stmt.type_name}'", stmt.filename, stmt.line)
-                if not self.compatible(stmt.type_name, actual):
-                    hint = ""
-                    if stmt.type_name == "f32" and actual == "i32":
-                        hint = "Use a decimal point (e.g. 10.0) or to_f32(...)."
-                    elif stmt.type_name == "i32" and actual in ("f32", "f64"):
-                        hint = "Convert explicitly with to_i32(...)."
                     raise CadlError(
-                        f"Type mismatch in 'let {stmt.name}': expected '{stmt.type_name}', got '{actual}'",
+                        f"Unknown type '{stmt.type_name}'",
+                        stmt.filename, stmt.line, self._suggest_type_name(stmt.type_name),
+                        code="E0203", focus=stmt.type_name, label="unknown type",
+                    )
+                if not self.compatible(stmt.type_name, actual):
+                    hint = self._suggest_type_conversion(stmt.type_name, actual)
+                    raise CadlError(
+                        f"Type mismatch in 'let {stmt.name}': expected '{stmt.type_name}', found '{actual}'",
                         stmt.filename, stmt.line, hint,
+                        code="E0301",
+                        col=getattr(stmt.expr, "col", 0), end_col=getattr(stmt.expr, "end_col", 0),
+                        label=f"expected '{stmt.type_name}', found '{actual}'",
                     )
                 self.scopes[-1][stmt.name] = stmt.type_name
             else:
                 if actual == "void":
-                    raise CadlError(f"Cannot assign 'void' to variable '{stmt.name}'", stmt.filename, stmt.line)
+                    raise CadlError(
+                        f"Cannot bind 'void' expression to variable '{stmt.name}'",
+                        stmt.filename, stmt.line,
+                        "This function returns nothing ('void'); call it as a standalone statement instead.",
+                        code="E0301",
+                        col=getattr(stmt.expr, "col", 0), end_col=getattr(stmt.expr, "end_col", 0),
+                        label="expression has type 'void'",
+                    )
                 self.scopes[-1][stmt.name] = actual
 
         elif isinstance(stmt, LetTupleStmt):
@@ -381,43 +537,96 @@ class TypeChecker:
             self.arena_depth -= 1
 
         elif isinstance(stmt, AssignStmt):
+            is_lval = isinstance(stmt.target, (Ident, FieldAccess, IndexAccess)) or (
+                isinstance(stmt.target, UnaryOp) and stmt.target.op == "*"
+            )
+            if not is_lval:
+                raise CadlError(
+                    "Invalid assignment target (left-hand side is not assignable)",
+                    stmt.filename, stmt.line,
+                    "Assign to a variable, struct field, or indexed element (e.g. 'x = ...;').",
+                    code="E0315", col=getattr(stmt.target, "col", stmt.col), end_col=getattr(stmt.target, "end_col", stmt.end_col),
+                    label="cannot assign to this expression",
+                )
             if isinstance(stmt.target, Ident) and stmt.target.name in self.consts:
                 if not any(stmt.target.name in s for s in self.scopes):
                     raise CadlError(
                         f"Cannot assign to constant '{stmt.target.name}'",
                         stmt.filename, stmt.line,
-                        "Module-level 'const' values are immutable.",
+                        "Module-level 'const' values are immutable. Use a local 'let mut' variable if you need to modify it.",
+                        code="E0315", col=getattr(stmt.target, "col", 0), end_col=getattr(stmt.target, "end_col", 0),
+                        focus=stmt.target.name, label="immutable constant",
                     )
             lt = self.check_expr(stmt.target)
             rt = self.check_expr(stmt.expr)
             if stmt.op in ("&=", "|=", "^=", "<<=", ">>="):
                 if lt not in ("i32", "i64") or rt not in ("i32", "i64"):
-                    raise CadlError(f"Bitwise assignment '{stmt.op}' requires integers, got '{lt}' and '{rt}'", stmt.filename, stmt.line)
+                    raise CadlError(
+                        f"Bitwise assignment '{stmt.op}' requires integers, found '{lt}' and '{rt}'",
+                        stmt.filename, stmt.line,
+                        "Bitwise operators only work on 'i32' or 'i64' values.",
+                        code="E0303", col=stmt.col, end_col=stmt.end_col, label="requires integer operands",
+                    )
+            elif stmt.op == "%=" and (lt in ("f32", "f64") or rt in ("f32", "f64")):
+                raise CadlError(
+                    f"Operator '%=' is not supported for floating-point types ('{lt}' and '{rt}')",
+                    stmt.filename, stmt.line,
+                    "Use 'x = fmod(x, y);' for floating-point remainder.",
+                    code="E0303", col=stmt.col, end_col=stmt.end_col, label="'%=' requires integers",
+                )
             elif stmt.op in ("+=", "-=", "*=", "/=", "%=") and lt not in NUMERIC_TYPES:
                 base_op = stmt.op[0]
                 mname = _BINOP_METHOD.get(base_op)
                 if mname and (lt, mname) in self.methods:
                     mfn = self.methods[(lt, mname)]
                     if len(mfn.params) != 2 or not self.compatible(mfn.params[1].type_name, rt):
-                        raise CadlError(f"Operator '{stmt.op}' on '{lt}' expects '{mfn.params[1].type_name if len(mfn.params) == 2 else '?'}', got '{rt}'", stmt.filename, stmt.line)
+                        raise CadlError(f"Operator '{stmt.op}' on '{lt}' expects '{mfn.params[1].type_name if len(mfn.params) == 2 else '?'}', got '{rt}'", stmt.filename, stmt.line, code="E0301", col=stmt.col, end_col=stmt.end_col)
                     if not self.compatible(lt, mfn.ret_type):
-                        raise CadlError(f"Compound assignment '{stmt.op}' on '{lt}' requires '{mname}()' to return '{lt}', got '{mfn.ret_type}'", stmt.filename, stmt.line)
+                        raise CadlError(f"Compound assignment '{stmt.op}' on '{lt}' requires '{mname}()' to return '{lt}', got '{mfn.ret_type}'", stmt.filename, stmt.line, code="E0301", col=stmt.col, end_col=stmt.end_col)
                 else:
-                    raise CadlError(f"Cannot apply '{stmt.op}' to '{lt}' and '{rt}' (implement 'impl { { '+':'Add','-':'Sub','*':'Mul','/':'Div','%':'Rem' }[base_op] } for {lt}')", stmt.filename, stmt.line)
+                    raise CadlError(f"Cannot apply '{stmt.op}' to '{lt}' and '{rt}' (implement 'impl { { '+':'Add','-':'Sub','*':'Mul','/':'Div','%':'Rem' }[base_op] } for {lt}')", stmt.filename, stmt.line, code="E0303", col=stmt.col, end_col=stmt.end_col)
             elif not self.compatible(lt, rt):
-                raise CadlError(f"Cannot assign '{rt}' to target of type '{lt}'", stmt.filename, stmt.line)
+                hint = self._suggest_type_conversion(lt, rt)
+                raise CadlError(
+                    f"Cannot assign '{rt}' to target of type '{lt}'",
+                    stmt.filename, stmt.line, hint,
+                    code="E0301", col=getattr(stmt.expr, "col", 0), end_col=getattr(stmt.expr, "end_col", 0),
+                    label=f"expected '{lt}', found '{rt}'",
+                )
 
         elif isinstance(stmt, BreakStmt):
             if self.loop_depth <= 0:
-                raise CadlError("'break' can only be used inside a loop", stmt.filename, stmt.line)
+                raise CadlError(
+                    "'break' can only be used inside a loop",
+                    stmt.filename, stmt.line,
+                    "Move 'break' inside a 'for' or 'while' loop, or use 'return' to exit the function.",
+                    code="E0310", col=stmt.col, end_col=stmt.end_col, label="cannot 'break' outside of a loop",
+                )
             if stmt.label and stmt.label not in self.loop_labels:
-                raise CadlError(f"Unknown loop label ''{stmt.label}' in 'break'", stmt.filename, stmt.line)
+                avail = [l for l in self.loop_labels if l]
+                hint = f"Active loop labels: {', '.join(repr(l) for l in avail)}." if avail else "Add a label like ''outer: for ...' to an enclosing loop."
+                raise CadlError(
+                    f"Unknown loop label '{stmt.label}' in 'break'",
+                    stmt.filename, stmt.line, hint,
+                    code="E0207", col=stmt.col, end_col=stmt.end_col, label="undeclared loop label",
+                )
 
         elif isinstance(stmt, ContinueStmt):
             if self.loop_depth <= 0:
-                raise CadlError("'continue' can only be used inside a loop", stmt.filename, stmt.line)
+                raise CadlError(
+                    "'continue' can only be used inside a loop",
+                    stmt.filename, stmt.line,
+                    "Move 'continue' inside a 'for' or 'while' loop.",
+                    code="E0310", col=stmt.col, end_col=stmt.end_col, label="cannot 'continue' outside of a loop",
+                )
             if stmt.label and stmt.label not in self.loop_labels:
-                raise CadlError(f"Unknown loop label ''{stmt.label}' in 'continue'", stmt.filename, stmt.line)
+                avail = [l for l in self.loop_labels if l]
+                hint = f"Active loop labels: {', '.join(repr(l) for l in avail)}." if avail else "Add a label like ''outer: for ...' to an enclosing loop."
+                raise CadlError(
+                    f"Unknown loop label '{stmt.label}' in 'continue'",
+                    stmt.filename, stmt.line, hint,
+                    code="E0207", col=stmt.col, end_col=stmt.end_col, label="undeclared loop label",
+                )
 
         elif isinstance(stmt, ForRangeStmt):
             st = self.check_expr(stmt.start)
@@ -916,17 +1125,23 @@ class TypeChecker:
                     fdecl = self.funcs[expr.name]
                     pts = [f"soa<{p.type_name}>" if p.is_soa else p.type_name for p in fdecl.params]
                     return f"fn({','.join(pts)})->{fdecl.ret_type}"
-                close = difflib.get_close_matches(expr.name, self.all_visible_vars(), n=1)
-                hint = f"Did you mean '{close[0]}'?" if close else "Declare it first with 'let'."
-                raise CadlError(f"Undefined variable '{expr.name}'", expr.filename, expr.line, hint)
+                close = difflib.get_close_matches(expr.name, self.all_visible_vars() + list(self.consts.keys()), n=1)
+                hint = f"Did you mean '{close[0]}'?" if close else f"Declare '{expr.name}' first with 'let {expr.name} = ...;'."
+                raise CadlError(
+                    f"Undefined variable '{expr.name}'",
+                    expr.filename, expr.line, hint,
+                    code="E0201", col=expr.col, end_col=expr.end_col, focus=expr.name,
+                    label="not found in this scope",
+                )
             return t
 
         if isinstance(expr, MapAlloc):
-            if expr.key_type != "str":
+            if expr.key_type not in ("str", "i32", "i64", "u32", "u64"):
                 raise CadlError(
-                    f"map key type must be 'str', got '{expr.key_type}'",
+                    f"Unsupported map key type '{expr.key_type}'",
                     expr.filename, expr.line,
-                    "Use map<str, i32>, map<str, str>, map<str, f32>, etc.",
+                    "Supported map key types: str, i32, i64, u32, u64 (e.g. map<str, i32> or map<i32, str>).",
+                    code="E0306",
                 )
             if not self.is_valid_type(expr.val_type):
                 raise CadlError(f"Unknown value type '{expr.val_type}' in map<str, {expr.val_type}>", expr.filename, expr.line)
@@ -1037,19 +1252,15 @@ class TypeChecker:
             return "str"
 
         if isinstance(expr, PoolAlloc):
-            if self.arena_depth == 0:
-                raise CadlError(
-                    f"pool<{expr.struct_name}> must be allocated inside an 'arena' block",
-                    expr.filename, expr.line,
-                    "Wrap it in: arena mem(1000000) { let items = pool<...>(256) }",
-                )
-            if expr.struct_name not in self.structs:
+            if not self.is_valid_type(expr.struct_name):
                 close = difflib.get_close_matches(expr.struct_name, list(self.structs.keys()), n=1)
                 hint = f"Did you mean '{close[0]}'?" if close else "Define it with 'struct Name { ... }'."
-                raise CadlError(f"Unknown struct '{expr.struct_name}'", expr.filename, expr.line, hint)
-            ct = self.check_expr(expr.cap_expr)
-            if ct not in ("i32", "i64"):
-                raise CadlError(f"pool capacity must be an integer, got '{ct}'", expr.filename, expr.line)
+                raise CadlError(f"Unknown type '{expr.struct_name}' in Pool allocation", expr.filename, expr.line, hint)
+            if expr.cap_expr is not None:
+                ct = self.check_expr(expr.cap_expr)
+                if ct not in ("i32", "i64"):
+                    raise CadlError(f"Pool capacity must be an integer, got '{ct}'", expr.filename, expr.line)
+            expr._in_arena = (self.arena_depth > 0)
             return f"pool<{expr.struct_name}>"
 
         if isinstance(expr, ChanAlloc):
@@ -1321,28 +1532,68 @@ class TypeChecker:
             if ot.startswith("pool<") and ot.endswith(">"):
                 sname = ot[5:-1]
                 ht = f"handle<{sname}>"
+                if expr.method == "insert":
+                    if len(arg_types) != 1 or not self.compatible(sname, arg_types[0]):
+                        raise CadlError(
+                            f"Pool<{sname}>.insert() expects 1 argument of type '{sname}'",
+                            expr.filename, expr.line,
+                        )
+                    return ht
                 if expr.method == "spawn":
                     if len(arg_types) != 0:
-                        raise CadlError(f"pool<{sname}>.spawn() takes 0 arguments", expr.filename, expr.line)
+                        raise CadlError(f"Pool<{sname}>.spawn() takes 0 arguments", expr.filename, expr.line)
                     return ht
+                if expr.method == "get":
+                    if len(arg_types) != 1 or arg_types[0] != ht:
+                        raise CadlError(
+                            f"Pool<{sname}>.get() expects 1 argument of type '{ht}'",
+                            expr.filename, expr.line,
+                        )
+                    opt_t = f"Option<{sname}>"
+                    expr._inferred_type = opt_t
+                    return opt_t
+                if expr.method == "set":
+                    if len(arg_types) != 2 or arg_types[0] != ht or not self.compatible(sname, arg_types[1]):
+                        raise CadlError(
+                            f"Pool<{sname}>.set() expects ({ht}, {sname})",
+                            expr.filename, expr.line,
+                        )
+                    return "bool"
+                if expr.method == "remove":
+                    if len(arg_types) != 1 or arg_types[0] != ht:
+                        raise CadlError(
+                            f"Pool<{sname}>.remove() expects 1 argument of type '{ht}'",
+                            expr.filename, expr.line,
+                        )
+                    opt_t = f"Option<{sname}>"
+                    expr._inferred_type = opt_t
+                    return opt_t
                 if expr.method == "despawn":
                     if len(arg_types) != 1 or arg_types[0] != ht:
                         raise CadlError(
-                            f"pool<{sname}>.despawn() expects 1 argument of type '{ht}'",
+                            f"Pool<{sname}>.despawn() expects 1 argument of type '{ht}'",
                             expr.filename, expr.line,
                         )
                     return "void"
                 if expr.method == "alive":
                     if len(arg_types) != 1 or arg_types[0] != ht:
                         raise CadlError(
-                            f"pool<{sname}>.alive() expects 1 argument of type '{ht}'",
+                            f"Pool<{sname}>.alive() expects 1 argument of type '{ht}'",
                             expr.filename, expr.line,
                         )
                     return "bool"
+                if expr.method in ("len", "cap"):
+                    if len(arg_types) != 0:
+                        raise CadlError(f"Pool<{sname}>.{expr.method}() takes 0 arguments", expr.filename, expr.line)
+                    return "i32"
+                if expr.method in ("clear", "free"):
+                    if len(arg_types) != 0:
+                        raise CadlError(f"Pool<{sname}>.{expr.method}() takes 0 arguments", expr.filename, expr.line)
+                    return "void"
                 raise CadlError(
-                    f"pool<{sname}> has no method '{expr.method}'",
+                    f"Pool<{sname}> has no method '{expr.method}'",
                     expr.filename, expr.line,
-                    "Available pool methods: spawn(), despawn(handle), alive(handle).",
+                    "Available Pool methods: insert(val), spawn(), get(h), set(h, val), remove(h), despawn(h), alive(h), len(), cap(), clear(), free().",
                 )
             if ot.startswith("vec<") and ot.endswith(">"):
                 et = ot[4:-1]
@@ -1350,33 +1601,65 @@ class TypeChecker:
                     if len(arg_types) != 1 or not self.compatible(et, arg_types[0]):
                         raise CadlError(f"vec<{et}>.push() expects 1 argument of type '{et}'", expr.filename, expr.line)
                     return "void"
-                if expr.method == "pop":
+                if expr.method in ("pop", "first", "last"):
                     if len(arg_types) != 0:
-                        raise CadlError(f"vec<{et}>.pop() takes 0 arguments", expr.filename, expr.line)
+                        raise CadlError(f"vec<{et}>.{expr.method}() takes 0 arguments", expr.filename, expr.line)
                     return et
-                if expr.method in ("clear", "free"):
+                if expr.method == "is_empty":
+                    if len(arg_types) != 0:
+                        raise CadlError(f"vec<{et}>.is_empty() takes 0 arguments", expr.filename, expr.line)
+                    return "bool"
+                if expr.method == "reserve":
+                    if len(arg_types) != 1 or arg_types[0] not in ("i32", "i64"):
+                        raise CadlError(f"vec<{et}>.reserve() expects 1 integer capacity argument", expr.filename, expr.line)
+                    return "void"
+                if expr.method == "extend":
+                    if len(arg_types) != 1 or arg_types[0] != ot:
+                        raise CadlError(f"vec<{et}>.extend() expects 1 argument of type '{ot}'", expr.filename, expr.line)
+                    return "void"
+                if expr.method in ("remove", "swap_remove"):
+                    if len(arg_types) != 1 or arg_types[0] not in ("i32", "i64"):
+                        raise CadlError(f"vec<{et}>.{expr.method}() expects 1 integer index argument", expr.filename, expr.line)
+                    return et
+                if expr.method in ("clear", "free", "reverse"):
                     if len(arg_types) != 0:
                         raise CadlError(f"vec<{et}>.{expr.method}() takes 0 arguments", expr.filename, expr.line)
                     return "void"
                 raise CadlError(
                     f"vec<{et}> has no method '{expr.method}'",
                     expr.filename, expr.line,
-                    "Available vec methods: push(val), pop(), clear(), free(), filter, map, any, all, find, count, fold, for_each, sort_by.",
+                    "Available vec methods: push(val), pop(), first(), last(), is_empty(), reserve(n), extend(other), reverse(), remove(i), swap_remove(i), clear(), free(), filter, map, any, all, find, count, fold, for_each, sort_by.",
                 )
             if ot.startswith("map<") and ot.endswith(">"):
                 kt, vt = ot[4:-1].split(",", 1)
                 if expr.method == "set":
-                    if len(arg_types) != 2 or arg_types[0] != kt or not self.compatible(vt, arg_types[1]):
+                    if len(arg_types) != 2 or not self.compatible(kt, arg_types[0]) or not self.compatible(vt, arg_types[1]):
                         raise CadlError(f"map<{kt}, {vt}>.set() expects ({kt}, {vt})", expr.filename, expr.line)
                     return "void"
                 if expr.method == "get":
-                    if len(arg_types) != 1 or arg_types[0] != kt:
+                    if len(arg_types) != 1 or not self.compatible(kt, arg_types[0]):
                         raise CadlError(f"map<{kt}, {vt}>.get() expects 1 argument of type '{kt}'", expr.filename, expr.line)
                     return vt
+                if expr.method == "get_or":
+                    if len(arg_types) != 2 or not self.compatible(kt, arg_types[0]) or not self.compatible(vt, arg_types[1]):
+                        raise CadlError(f"map<{kt}, {vt}>.get_or() expects ({kt}, {vt})", expr.filename, expr.line)
+                    return vt
                 if expr.method in ("has", "del"):
-                    if len(arg_types) != 1 or arg_types[0] != kt:
+                    if len(arg_types) != 1 or not self.compatible(kt, arg_types[0]):
                         raise CadlError(f"map<{kt}, {vt}>.{expr.method}() expects 1 argument of type '{kt}'", expr.filename, expr.line)
                     return "bool"
+                if expr.method == "is_empty":
+                    if len(arg_types) != 0:
+                        raise CadlError(f"map<{kt}, {vt}>.is_empty() takes 0 arguments", expr.filename, expr.line)
+                    return "bool"
+                if expr.method == "keys":
+                    if len(arg_types) != 0:
+                        raise CadlError(f"map<{kt}, {vt}>.keys() takes 0 arguments", expr.filename, expr.line)
+                    return f"vec<{kt}>"
+                if expr.method == "values":
+                    if len(arg_types) != 0:
+                        raise CadlError(f"map<{kt}, {vt}>.values() takes 0 arguments", expr.filename, expr.line)
+                    return f"vec<{vt}>"
                 if expr.method in ("clear", "free"):
                     if len(arg_types) != 0:
                         raise CadlError(f"map<{kt}, {vt}>.{expr.method}() takes 0 arguments", expr.filename, expr.line)
@@ -1384,7 +1667,7 @@ class TypeChecker:
                 raise CadlError(
                     f"map<{kt}, {vt}> has no method '{expr.method}'",
                     expr.filename, expr.line,
-                    "Available map methods: set(k, v), get(k), has(k), del(k), clear(), free().",
+                    "Available map methods: set(k, v), get(k), get_or(k, default), has(k), del(k), keys(), values(), is_empty(), clear(), free().",
                 )
             if ot.startswith("Option<") and ot.endswith(">"):
                 inner_t = ot[7:-1]
@@ -1504,6 +1787,10 @@ class TypeChecker:
 
         if isinstance(expr, UnaryOp):
             t = self.check_expr(expr.expr)
+            if expr.op == "&":
+                if not isinstance(expr.expr, (Ident, FieldAccess, IndexAccess)):
+                    raise CadlError("Operator '&' requires an addressable variable, field, or index", expr.filename, expr.line)
+                return "ptr"
             if expr.op == "!" and t != "bool":
                 raise CadlError(f"Operator '!' requires 'bool', got '{t}'", expr.filename, expr.line)
             if expr.op == "~" and t not in ("i32", "i64"):
@@ -1550,12 +1837,64 @@ class TypeChecker:
                     return mfn.ret_type
             if expr.op in ("==", "!=", "<", "<=", ">", ">="):
                 if not self.compatible(lt, rt) and not (lt in NUMERIC_TYPES and rt in NUMERIC_TYPES):
-                    raise CadlError(f"Cannot compare '{lt}' with '{rt}'", expr.filename, expr.line)
+                    raise CadlError(
+                        f"Cannot compare '{lt}' with '{rt}'",
+                        expr.filename, expr.line,
+                        "Ensure both sides have compatible types before comparing.",
+                        code="E0301", col=expr.col, end_col=expr.end_col,
+                        label=f"incompatible types '{lt}' and '{rt}'",
+                    )
+                # Guard against comparing C struct-backed types without impl Eq/Ord
+                is_tagged_enum = (lt in self.enums and self.enums[lt].is_tagged())
+                is_non_scalar = (
+                    lt in self.structs
+                    or is_tagged_enum
+                    or lt.startswith(("Option<", "Result<", "handle<"))
+                    or _is_tuple_type(lt)
+                    or _is_array_type(lt)
+                )
+                if is_non_scalar:
+                    iface = "Eq" if expr.op in ("==", "!=") else "Ord"
+                    hint = (
+                        f"Use 'match' to inspect '{lt}' values."
+                        if (is_tagged_enum or lt.startswith(("Option<", "Result<")))
+                        else f"Implement 'impl {iface} for {lt}' (or compare individual fields)."
+                    )
+                    raise CadlError(
+                        f"Operator '{expr.op}' cannot be applied to '{lt}'",
+                        expr.filename, expr.line, hint,
+                        code="E0303", col=expr.col, end_col=expr.end_col,
+                        label=f"'{lt}' does not implement '{iface}'",
+                    )
+                if expr.op in ("<", "<=", ">", ">=") and lt == "str":
+                    raise CadlError(
+                        f"Ordering operator '{expr.op}' is not supported directly on 'str'",
+                        expr.filename, expr.line,
+                        "Use '==' or '!=' for string equality.",
+                        code="E0303", col=expr.col, end_col=expr.end_col,
+                        label="cannot order 'str' with '<'/'>'",
+                    )
                 return "bool"
             if expr.op == "+" and lt == "str" and rt == "str":
                 return "str"
             if lt not in NUMERIC_TYPES or rt not in NUMERIC_TYPES:
-                raise CadlError(f"Operator '{expr.op}' requires numbers or an operator interface impl, got '{lt}' and '{rt}'", expr.filename, expr.line)
+                hint = ""
+                if expr.op == "+" and ("str" in (lt, rt)):
+                    hint = 'Convert the non-string operand with to_str(...) or use an f-string f"{...}".'
+                raise CadlError(
+                    f"Operator '{expr.op}' requires numbers or an operator interface impl, found '{lt}' and '{rt}'",
+                    expr.filename, expr.line, hint,
+                    code="E0303", col=expr.col, end_col=expr.end_col,
+                    label=f"unsupported operands '{lt}' and '{rt}'",
+                )
+            if expr.op == "%" and ("f32" in (lt, rt) or "f64" in (lt, rt)):
+                raise CadlError(
+                    f"Operator '%' is not supported for floating-point types ('{lt}' and '{rt}')",
+                    expr.filename, expr.line,
+                    "Use 'fmod(a, b)' for floating-point remainder, or convert operands with 'to_i32(...)'.",
+                    code="E0303", col=expr.col, end_col=expr.end_col,
+                    label="'%' requires integer operands",
+                )
             if "f64" in (lt, rt):
                 return "f64"
             if "f32" in (lt, rt):
@@ -1631,8 +1970,16 @@ class TypeChecker:
                 for fn, ft in sdecl.fields:
                     if fn == expr.field:
                         return ft
-                avail = ", ".join(fn for fn, _ in sdecl.fields)
-                raise CadlError(f"Struct '{ot}' has no field '{expr.field}'", expr.filename, expr.line, f"Available: {avail}")
+                field_names = [fn for fn, _ in sdecl.fields]
+                close = difflib.get_close_matches(expr.field, field_names, n=1)
+                avail = ", ".join(field_names)
+                hint = f"Did you mean '.{close[0]}'? Available fields: {avail}" if close else f"Available fields: {avail}"
+                raise CadlError(
+                    f"Struct '{ot}' has no field '{expr.field}'",
+                    expr.filename, expr.line, hint,
+                    code="E0204", col=expr.col, end_col=expr.end_col, focus=expr.field,
+                    label="unknown field",
+                )
             raise CadlError(f"Cannot access '.{expr.field}' on type '{ot}'", expr.filename, expr.line)
 
         if isinstance(expr, IndexAccess):
@@ -1640,7 +1987,7 @@ class TypeChecker:
             it = self.check_expr(expr.index)
             if ot.startswith("map<") and ot.endswith(">"):
                 kt, vt = ot[4:-1].split(",", 1)
-                if it != kt:
+                if not self.compatible(kt, it):
                     raise CadlError(f"Indexing '{ot}' requires '{kt}', got '{it}'", expr.filename, expr.line)
                 return vt
             if ot.startswith("pool<") and ot.endswith(">"):
@@ -1716,6 +2063,85 @@ class TypeChecker:
                     expr.filename, expr.line,
                     "Return it from a '-> Result<T, E>' function, annotate 'let r: Result<T, E> = Err(...)', or use 'Result<T, E>::Err(...)'.",
                 )
+            if expr.callee in ("input", "read_line", "read_int", "read_i64", "read_float", "read_f32", "read_f64", "read_bool", "pause"):
+                ret_map = {
+                    "input": "str", "read_line": "str",
+                    "read_int": "i32", "read_i64": "i64",
+                    "read_float": "f32", "read_f32": "f32", "read_f64": "f64",
+                    "read_bool": "bool", "pause": "void",
+                }
+                if len(expr.args) > 1:
+                    raise CadlError(f"Built-in '{expr.callee}' expects 0 or 1 prompt string argument, got {len(expr.args)}", expr.filename, expr.line)
+                if len(expr.args) == 1:
+                    pt = self.check_expr(expr.args[0])
+                    if pt != "str":
+                        hint = None
+                        if expr.callee in ("input", "read_line") and pt in NUMERIC_TYPES:
+                            hint = 'Pass an optional prompt string and assign the result, e.g.: let x = read_int("Enter a number: ");'
+                        elif expr.callee in ("input", "read_line") and pt == "bool":
+                            hint = 'Pass an optional prompt string and assign the result, e.g.: let ok = read_bool("Continue? (y/n): ");'
+                        raise CadlError(f"Built-in '{expr.callee}' prompt must be 'str', got '{pt}'", expr.filename, expr.line, hint)
+                return ret_map[expr.callee]
+            if expr.callee in ("to_str", "to_i32", "to_i64", "to_f32", "to_f64", "to_bool"):
+                if len(expr.args) != 1:
+                    raise CadlError(f"Built-in '{expr.callee}' expects 1 arg, got {len(expr.args)}", expr.filename, expr.line)
+                at = self.check_expr(expr.args[0])
+                allowed = NUMERIC_TYPES | {"bool", "str"}
+                if at not in allowed:
+                    raise CadlError(f"Built-in '{expr.callee}' cannot convert '{at}'", expr.filename, expr.line)
+                return expr.callee[3:]
+            if expr.callee == "abs":
+                if len(expr.args) != 1:
+                    raise CadlError(f"Built-in 'abs' expects 1 numeric arg, got {len(expr.args)}", expr.filename, expr.line)
+                at = self.check_expr(expr.args[0])
+                if at not in NUMERIC_TYPES:
+                    raise CadlError(f"Built-in 'abs' expects a number, got '{at}'", expr.filename, expr.line)
+                return at
+            if expr.callee in ("min", "max"):
+                if len(expr.args) != 2:
+                    raise CadlError(f"Built-in '{expr.callee}' expects 2 numeric args, got {len(expr.args)}", expr.filename, expr.line)
+                t1 = self.check_expr(expr.args[0])
+                t2 = self.check_expr(expr.args[1])
+                if t1 not in NUMERIC_TYPES or t2 not in NUMERIC_TYPES:
+                    raise CadlError(f"Built-in '{expr.callee}' expects numeric args, got '{t1}' and '{t2}'", expr.filename, expr.line)
+                if "f64" in (t1, t2): return "f64"
+                if "f32" in (t1, t2): return "f32"
+                if "i64" in (t1, t2): return "i64"
+                return "i32"
+            if expr.callee == "len":
+                if len(expr.args) != 1:
+                    raise CadlError(f"Built-in 'len' expects 1 arg, got {len(expr.args)}", expr.filename, expr.line)
+                at = self.check_expr(expr.args[0])
+                if at == "str" or at.startswith("vec<") or at.startswith("map<") or at.startswith("Pool<") or _is_array_type(at):
+                    return "i32"
+                raise CadlError(f"Built-in 'len' expects str, vec, map, array, or Pool, got '{at}'", expr.filename, expr.line)
+            if expr.callee == "hot_state_sync_in":
+                if len(expr.args) != 3:
+                    raise CadlError("hot_state_sync_in(state, version, struct_var) expects 3 arguments", expr.filename, expr.line)
+                st_t = self.check_expr(expr.args[0])
+                ver_t = self.check_expr(expr.args[1])
+                if st_t != "ptr":
+                    raise CadlError(f"hot_state_sync_in arg 1 must be 'ptr', got '{st_t}'", expr.filename, expr.line)
+                if not self.compatible("i32", ver_t):
+                    raise CadlError(f"hot_state_sync_in arg 2 (version) must be 'i32', got '{ver_t}'", expr.filename, expr.line)
+                if not isinstance(expr.args[2], Ident):
+                    raise CadlError("hot_state_sync_in arg 3 must be a struct variable name", expr.filename, expr.line)
+                s_t = self.check_expr(expr.args[2])
+                if s_t not in self.structs:
+                    raise CadlError(f"hot_state_sync_in arg 3 must be a struct type, got '{s_t}'", expr.filename, expr.line)
+                return "i32"
+            if expr.callee == "hot_state_sync_out":
+                if len(expr.args) != 2:
+                    raise CadlError("hot_state_sync_out(state, struct_var) expects 2 arguments", expr.filename, expr.line)
+                st_t = self.check_expr(expr.args[0])
+                if st_t != "ptr":
+                    raise CadlError(f"hot_state_sync_out arg 1 must be 'ptr', got '{st_t}'", expr.filename, expr.line)
+                if not isinstance(expr.args[1], Ident):
+                    raise CadlError("hot_state_sync_out arg 2 must be a struct variable name", expr.filename, expr.line)
+                s_t = self.check_expr(expr.args[1])
+                if s_t not in self.structs:
+                    raise CadlError(f"hot_state_sync_out arg 2 must be a struct type, got '{s_t}'", expr.filename, expr.line)
+                return "void"
             if expr.callee == "thread_spawn":
                 if len(expr.args) != 2:
                     raise CadlError("Built-in 'thread_spawn' expects 2 args: (fn_name, arg: i32)", expr.filename, expr.line)

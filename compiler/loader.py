@@ -600,6 +600,13 @@ def monomorphize_program(
         if isinstance(expr, MethodCall):
             ot = _infer_light(expr.obj, env)
             if ot.startswith("vec<") and ot.endswith(">") and expr.method == "pop": return ot[4:-1]
+            if ot.startswith("pool<") and ot.endswith(">"):
+                sn = ot[5:-1]
+                if expr.method in ("insert", "spawn"): return f"handle<{sn}>"
+                if expr.method in ("get", "remove"): return f"Option<{sn}>"
+                if expr.method in ("set", "alive"): return "bool"
+                if expr.method in ("len", "cap"): return "i32"
+                return "void"
             if ot.startswith("map<") and ot.endswith(">") and expr.method == "get": return ot[4:-1].split(",", 1)[1]
             if ot.startswith("Option<") and ot.endswith(">"):
                 inner = ot[7:-1]
@@ -648,7 +655,8 @@ def monomorphize_program(
             _process_expr(expr.count_expr, env)
         elif isinstance(expr, PoolAlloc):
             expr.struct_name = ensure_struct_type(expr.struct_name)
-            _process_expr(expr.cap_expr, env)
+            if expr.cap_expr is not None:
+                _process_expr(expr.cap_expr, env)
         elif isinstance(expr, CallExpr):
             for a in expr.args:
                 _process_expr(a, env)
@@ -1096,7 +1104,7 @@ def _rewrite_module_ast(
             return node
         if isinstance(node, PoolAlloc):
             node.struct_name = rw_t(node.struct_name, node.filename, node.line)
-            node.cap_expr = rw_expr(node.cap_expr, local_vars)
+            node.cap_expr = rw_expr(node.cap_expr, local_vars) if node.cap_expr is not None else None
             return node
         if isinstance(node, ClosureExpr):
             inner_locals = set(local_vars)
@@ -1118,7 +1126,7 @@ def _rewrite_module_ast(
             node.right = rw_expr(node.right, local_vars)
             return node
         if isinstance(node, UnaryOp):
-            node.operand = rw_expr(node.operand, local_vars)
+            node.expr = rw_expr(node.expr, local_vars)
             return node
         if isinstance(node, IndexAccess):
             node.obj = rw_expr(node.obj, local_vars)
@@ -2094,37 +2102,58 @@ def load_program(entry_path: str, source_overrides: Optional[Dict[str, str]] = N
     def resolve_package(pkg: str, base_dir: str, req_from: Tuple[str, int]) -> str:
         if pkg in pkg_file_cache:
             return pkg_file_cache[pkg]
-        candidates: List[str] = []
-        if pkg in deps_cfg:
-            spec = deps_cfg[pkg]
-            if isinstance(spec, dict) and "path" in spec:
-                p = os.path.join(project_root, str(spec["path"]))
-                ent = _resolve_pkg_entry_from_dir(p, pkg)
+        pkg_variants: List[str] = []
+        for v in (pkg, pkg.replace("_", "-"), pkg.replace("-", "_")):
+            if v not in pkg_variants:
+                pkg_variants.append(v)
+
+        cadl_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        search_pkg_roots: List[str] = [
+            os.path.join(project_root, ".cadl", "packages"),
+            os.path.join(project_root, "packages"),
+            os.path.join(cadl_root, "packages"),
+        ]
+        env_home = os.environ.get("CADL_HOME", "").strip()
+        if env_home:
+            search_pkg_roots.append(os.path.join(env_home, "packages"))
+
+        # 1. Explicit [dependencies] entry in cadl.toml (supports `cadl-gfx = "1.0"` or `{ path = "..." }`)
+        for v in pkg_variants:
+            if v in deps_cfg:
+                spec = deps_cfg[v]
+                if isinstance(spec, dict) and "path" in spec:
+                    p = os.path.join(project_root, str(spec["path"]))
+                    ent = _resolve_pkg_entry_from_dir(p, v)
+                    if ent:
+                        pkg_file_cache[pkg] = ent
+                        return ent
+                for pkg_root in search_pkg_roots:
+                    for pv in pkg_variants:
+                        ent = _resolve_pkg_entry_from_dir(os.path.join(pkg_root, pv), pv)
+                        if ent:
+                            pkg_file_cache[pkg] = ent
+                            return ent
+
+        # 2. Installed or first-party packages folder (even without explicit cadl.toml entry)
+        for pkg_root in search_pkg_roots + [os.path.join(base_dir, ".cadl", "packages"), os.path.join(base_dir, "packages")]:
+            for pv in pkg_variants:
+                ent = _resolve_pkg_entry_from_dir(os.path.join(pkg_root, pv), pv)
                 if ent:
                     pkg_file_cache[pkg] = ent
                     return ent
-            pkg_dir = os.path.join(project_root, ".cadl", "packages", pkg)
-            ent = _resolve_pkg_entry_from_dir(pkg_dir, pkg)
-            if ent:
-                pkg_file_cache[pkg] = ent
-                return ent
-        # Check installed packages folder even without cadl.toml entry
+
+        # 3. Local module file or folder
         for root_cand in (project_root, base_dir):
-            pkg_dir = os.path.join(root_cand, ".cadl", "packages", pkg)
-            ent = _resolve_pkg_entry_from_dir(pkg_dir, pkg)
-            if ent:
-                pkg_file_cache[pkg] = ent
-                return ent
-            # Check local module file or folder
-            for rel in (f"{pkg}.cadl", os.path.join(pkg, "src", "lib.cadl"), os.path.join(pkg, "lib.cadl")):
-                c = os.path.join(root_cand, rel)
-                if os.path.isfile(c):
-                    pkg_file_cache[pkg] = c
-                    return c
+            for pv in pkg_variants:
+                for rel in (f"{pv}.cadl", os.path.join(pv, "src", "lib.cadl"), os.path.join(pv, "lib.cadl")):
+                    c = os.path.join(root_cand, rel)
+                    if os.path.isfile(c):
+                        pkg_file_cache[pkg] = c
+                        return c
         raise CadlError(
             f"Cannot find package or module '{pkg}'",
             req_from[0], req_from[1],
-            f"Install it with 'cadlc add {pkg}' (or 'cadlc add {pkg} --path <dir>'), or place '{pkg}.cadl' in your project.",
+            f'Add {pkg} = "1.0" under [dependencies] in cadl.toml, install with cadlc add {pkg}, or place {pkg}.cadl in your project.',
         )
 
     def visit(

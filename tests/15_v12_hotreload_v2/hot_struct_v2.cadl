@@ -1,0 +1,31 @@
+// Phase 2B Live Hot-Reload Module v2 — Reordered fields, hp widened i32->f32, py removed, shield & phase added
+
+struct GameState {
+    name: str,
+    score: i32,
+    hp: f32,
+    shield: f32,
+    px: f32,
+    active: bool,
+    phase: str
+}
+
+pub fn hot_tick(state: ptr, dt: f32) -> i32 {
+    let mut g = GameState {
+        name: "default",
+        score: 0,
+        hp: 1.0,
+        shield: 50.0,
+        px: 0.0,
+        active: false,
+        phase: "boss"
+    };
+    hot_state_sync_in(state, 2, g);
+    // Preserve v1 fields + mutate with v2 logic
+    g.hp = g.hp + 12.5;
+    g.shield = g.shield + 5.0;
+    g.px = g.px + 1.0;
+    g.score = g.score + 100 * to_i32(dt);
+    hot_state_sync_out(state, g);
+    return g.score;
+}

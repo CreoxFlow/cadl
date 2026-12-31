@@ -302,9 +302,13 @@ class CadlLspServer:
             end_col = 1
             if ln < len(lines):
                 line_s = lines[ln]
-                start_col = len(line_s) - len(line_s.lstrip())
-                end_col = max(start_col + 1, len(line_s))
-            diags.append({
+                if same_file and getattr(err, "col", 0) > 0:
+                    start_col = max(0, err.col - 1)
+                    end_col = max(start_col + 1, (err.end_col - 1) if getattr(err, "end_col", 0) > err.col else len(line_s))
+                else:
+                    start_col = len(line_s) - len(line_s.lstrip())
+                    end_col = max(start_col + 1, len(line_s))
+            diag_obj = {
                 "range": {
                     "start": {"line": ln, "character": start_col},
                     "end": {"line": ln, "character": end_col},
@@ -312,7 +316,10 @@ class CadlLspServer:
                 "severity": 1,
                 "source": "cadlc",
                 "message": msg,
-            })
+            }
+            if getattr(err, "code", ""):
+                diag_obj["code"] = err.code
+            diags.append(diag_obj)
         return diags
 
     def _publish_diags(self, uri: str, text: str):

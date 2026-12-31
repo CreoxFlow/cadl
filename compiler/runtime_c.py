@@ -728,6 +728,42 @@ static inline const char **Vec_str_at(Vec_str v, int32_t i) {
     }
     return &v->data[i];
 }
+static inline bool Vec_str_is_empty(Vec_str v) { return !v || v->len == 0; }
+static inline const char *Vec_str_first(Vec_str v) { return *Vec_str_at(v, 0); }
+static inline const char *Vec_str_last(Vec_str v) { return *Vec_str_at(v, v ? v->len - 1 : 0); }
+static inline void Vec_str_reserve(Vec_str v, int32_t n) {
+    if (!v || n <= v->cap) return;
+    v->cap = n;
+    v->data = (const char **)realloc(v->data, (size_t)v->cap * sizeof(const char *));
+}
+static inline void Vec_str_extend(Vec_str v, Vec_str other) {
+    if (!v || !other || other->len <= 0) return;
+    if (v->len + other->len > v->cap) {
+        int32_t nc = v->cap > 0 ? v->cap : 8;
+        while (nc < v->len + other->len) nc *= 2;
+        Vec_str_reserve(v, nc);
+    }
+    memcpy(v->data + v->len, other->data, (size_t)other->len * sizeof(const char *));
+    v->len += other->len;
+}
+static inline void Vec_str_reverse(Vec_str v) {
+    if (!v || v->len <= 1) return;
+    for (int32_t i = 0, j = v->len - 1; i < j; i++, j--) {
+        const char *t = v->data[i]; v->data[i] = v->data[j]; v->data[j] = t;
+    }
+}
+static inline const char *Vec_str_remove(Vec_str v, int32_t i) {
+    const char *val = *Vec_str_at(v, i);
+    if (i < v->len - 1) memmove(&v->data[i], &v->data[i + 1], (size_t)(v->len - 1 - i) * sizeof(const char *));
+    v->len--;
+    return val;
+}
+static inline const char *Vec_str_swap_remove(Vec_str v, int32_t i) {
+    const char *val = *Vec_str_at(v, i);
+    v->data[i] = v->data[--v->len];
+    return val;
+}
+
 static inline const char **Vec_str_at_dbg(Vec_str v, int32_t i, const char *f, int line) {
     if (!v || i < 0 || i >= v->len) {
         fprintf(stderr, "CADL Debug Panic [%s:%d]: vec<str> index %d out of bounds (len %d)\n", f, line, i, v ? v->len : 0);
@@ -830,9 +866,21 @@ static inline bool point_in_circle(float px, float py, float cx, float cy, float
     return dist_sq(px, py, cx, cy) <= r * r;
 }
 
-// --- Fast xorshift32 PRNG ---
+// --- Fast xorshift32 PRNG (auto-seeded on first use unless rand_seed() was called) ---
 static uint32_t _cadl_rng_state = 0xCAFEBABEu;
+static int _cadl_rng_seeded = 0;
+static inline void _cadl_rng_ensure_seeded(void) {
+    if (!_cadl_rng_seeded) {
+        _cadl_rng_seeded = 1;
+        uint32_t t = (uint32_t)time(NULL);
+        uint32_t c = (uint32_t)clock();
+        uintptr_t a = (uintptr_t)&_cadl_rng_state;
+        uint32_t s = t ^ (c * 2654435761u) ^ (uint32_t)(a ^ (a >> 16));
+        _cadl_rng_state = s ? s : 0xCAFEBABEu;
+    }
+}
 static inline uint32_t _cadl_rng_u32(void) {
+    _cadl_rng_ensure_seeded();
     uint32_t x = _cadl_rng_state;
     x ^= x << 13;
     x ^= x >> 17;
@@ -846,14 +894,187 @@ static inline float rand_f32(void) {
 static inline void rand_seed(int32_t seed) {
     uint32_t s = (uint32_t)seed;
     _cadl_rng_state = s ? s : 0xCAFEBABEu;
+    _cadl_rng_seeded = 1;
 }
 static inline int32_t rand_range_i32(int32_t lo, int32_t hi) {
     if (hi <= lo) return lo;
     uint32_t span = (uint32_t)((int64_t)hi - (int64_t)lo + 1);
     return lo + (int32_t)(_cadl_rng_u32() % span);
 }
+static inline int32_t _cadl_rand_int(int32_t lo, int32_t hi) {
+    if (hi < lo) { int32_t tmp = lo; lo = hi; hi = tmp; }
+    if (hi == lo) return lo;
+    uint64_t span = (uint64_t)((int64_t)hi - (int64_t)lo) + 1ULL;
+    return lo + (int32_t)((uint64_t)_cadl_rng_u32() % span);
+}
+static inline int32_t rand_int(int32_t lo, int32_t hi) {
+    return _cadl_rand_int(lo, hi);
+}
 static inline float rand_range_f32(float lo, float hi) {
     return lo + (hi - lo) * rand_f32();
+}
+static inline float rand_float(void) {
+    return rand_f32();
+}
+static inline float rand_float_range(float lo, float hi) {
+    if (hi < lo) { float tmp = lo; lo = hi; hi = tmp; }
+    return lo + (hi - lo) * rand_f32();
+}
+static inline bool rand_bool(void) {
+    return (_cadl_rng_u32() & 1u) != 0u;
+}
+static inline bool rand_chance(float prob) {
+    if (prob <= 0.0f) return false;
+    if (prob >= 1.0f) return true;
+    return rand_f32() < prob;
+}
+
+// --- Everyday Console I/O, Parsing, Conversions & Math ---
+static inline const char *_cadl_input(const char *prompt) {
+    if (prompt && prompt[0] != '\0') {
+        fputs(prompt, stdout);
+        fflush(stdout);
+    }
+    size_t cap = 128, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) return "";
+    int ch;
+    while ((ch = fgetc(stdin)) != EOF) {
+        if (ch == '\n') break;
+        if (len + 2 >= cap) {
+            cap *= 2;
+            char *nb = (char *)realloc(buf, cap);
+            if (!nb) { free(buf); return ""; }
+            buf = nb;
+        }
+        buf[len++] = (char)ch;
+    }
+    while (len > 0 && buf[len - 1] == '\r') len--;
+    buf[len] = '\0';
+    char *out = _cadl_str_alloc(len + 1);
+    memcpy(out, buf, len + 1);
+    free(buf);
+    return out;
+}
+static inline int32_t parse_int(const char *s) {
+    if (!s) return 0;
+    return (int32_t)strtol(s, NULL, 10);
+}
+static inline int64_t parse_i64(const char *s) {
+    if (!s) return 0;
+    return (int64_t)strtoll(s, NULL, 10);
+}
+static inline float parse_float(const char *s) {
+    if (!s) return 0.0f;
+    return (float)strtod(s, NULL);
+}
+static inline double parse_f64(const char *s) {
+    if (!s) return 0.0;
+    return strtod(s, NULL);
+}
+static inline bool parse_bool(const char *s) {
+    if (!s) return false;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    char c = *s;
+    if (c == '1' || c == 't' || c == 'T' || c == 'y' || c == 'Y') return true;
+    return false;
+}
+static inline int32_t _cadl_read_int(const char *prompt) {
+    return parse_int(_cadl_input(prompt));
+}
+static inline int64_t _cadl_read_i64(const char *prompt) {
+    return parse_i64(_cadl_input(prompt));
+}
+static inline float _cadl_read_float(const char *prompt) {
+    return parse_float(_cadl_input(prompt));
+}
+static inline double _cadl_read_f64(const char *prompt) {
+    return parse_f64(_cadl_input(prompt));
+}
+static inline bool _cadl_read_bool(const char *prompt) {
+    return parse_bool(_cadl_input(prompt));
+}
+static inline void _cadl_pause(const char *prompt) {
+    (void)_cadl_input((prompt && prompt[0] != '\0') ? prompt : "Press Enter to continue...");
+}
+static inline void clear_screen(void) {
+    fputs("\033[2J\033[H", stdout);
+    fflush(stdout);
+}
+static inline void _cadl_exit(int32_t code) {
+    fflush(stdout);
+    fflush(stderr);
+    exit(code);
+}
+static inline const char *_cadl_to_str_i32(int32_t v) {
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%d", v);
+    char *out = _cadl_str_alloc((size_t)n + 1);
+    memcpy(out, buf, (size_t)n + 1);
+    return out;
+}
+static inline const char *_cadl_to_str_i64(int64_t v) {
+    char buf[40];
+    int n = snprintf(buf, sizeof(buf), "%lld", (long long)v);
+    char *out = _cadl_str_alloc((size_t)n + 1);
+    memcpy(out, buf, (size_t)n + 1);
+    return out;
+}
+static inline const char *_cadl_to_str_f32(float v) {
+    char buf[48];
+    int n = snprintf(buf, sizeof(buf), "%g", (double)v);
+    char *out = _cadl_str_alloc((size_t)n + 1);
+    memcpy(out, buf, (size_t)n + 1);
+    return out;
+}
+static inline const char *_cadl_to_str_f64(double v) {
+    char buf[64];
+    int n = snprintf(buf, sizeof(buf), "%.12g", v);
+    char *out = _cadl_str_alloc((size_t)n + 1);
+    memcpy(out, buf, (size_t)n + 1);
+    return out;
+}
+static inline const char *_cadl_to_str_bool(bool v) {
+    return v ? "true" : "false";
+}
+static inline const char *_cadl_to_str_str(const char *s) {
+    return s ? s : "";
+}
+static inline int32_t _cadl_abs_i32(int32_t x) { return x < 0 ? -x : x; }
+static inline int64_t _cadl_abs_i64(int64_t x) { return x < 0 ? -x : x; }
+static inline float _cadl_abs_f32(float x) { return x < 0.0f ? -x : x; }
+static inline double _cadl_abs_f64(double x) { return x < 0.0 ? -x : x; }
+static inline int32_t _cadl_min_i32(int32_t a, int32_t b) { return a < b ? a : b; }
+static inline int64_t _cadl_min_i64(int64_t a, int64_t b) { return a < b ? a : b; }
+static inline float _cadl_min_f32(float a, float b) { return a < b ? a : b; }
+static inline double _cadl_min_f64(double a, double b) { return a < b ? a : b; }
+static inline int32_t _cadl_max_i32(int32_t a, int32_t b) { return a > b ? a : b; }
+static inline int64_t _cadl_max_i64(int64_t a, int64_t b) { return a > b ? a : b; }
+static inline float _cadl_max_f32(float a, float b) { return a > b ? a : b; }
+static inline double _cadl_max_f64(double a, double b) { return a > b ? a : b; }
+static inline int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+static inline int32_t pow_i32(int32_t base, int32_t exp) {
+    if (exp < 0) return 0;
+    int32_t res = 1;
+    int32_t b = base;
+    int32_t e = exp;
+    while (e > 0) {
+        if (e & 1) res *= b;
+        b *= b;
+        e >>= 1;
+    }
+    return res;
+}
+static inline float sign(float x) {
+    return x > 0.0f ? 1.0f : (x < 0.0f ? -1.0f : 0.0f);
+}
+static inline float deg_to_rad(float deg) {
+    return deg * 0.017453292519943295f;
+}
+static inline float rad_to_deg(float rad) {
+    return rad * 57.29577951308232f;
 }
 static inline float clamp_f32(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -1098,6 +1319,502 @@ static inline Vec_str dir_list(const char *p) {
     }
 #endif
     return v;
+}
+
+// =====================================================================
+// CADL v13 Phase 3B: Self-Hosting Stdlib Primitives
+// (fs, path, process, env, CLI args, byte/char lexer ops, StringBuilder)
+// =====================================================================
+
+static inline uint32_t _cadl_hash_u64(uint64_t x) {
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdULL;
+    x ^= x >> 33;
+    x *= 0xc4ceb9fe1a85ec53ULL;
+    x ^= x >> 33;
+    return (uint32_t)(x ^ (x >> 32));
+}
+
+// --- stderr output ---
+static inline void eprint(const char *s) {
+    if (s) fputs(s, stderr);
+}
+static inline void eprintln(const char *s) {
+    if (s) fputs(s, stderr);
+    fputc('\n', stderr);
+}
+
+// --- CLI args & environment ---
+static inline Vec_str args_all(void) {
+    Vec_str v = Vec_str_create();
+    for (int32_t i = 0; i < _cadl_argc; i++) {
+        Vec_str_push(v, _cadl_argv[i] ? _cadl_argv[i] : "");
+    }
+    return v;
+}
+static inline bool env_has(const char *name) {
+    if (!name || !*name) return false;
+    return getenv(name) != NULL;
+}
+static inline bool env_set(const char *name, const char *val) {
+    if (!name || !*name) return false;
+    if (!val) val = "";
+#ifdef _WIN32
+    return _putenv_s(name, val) == 0;
+#else
+    return setenv(name, val, 1) == 0;
+#endif
+}
+
+// --- Extended filesystem primitives ---
+static inline bool fs_is_file(const char *path) {
+    if (!path || !*path) return false;
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+#endif
+}
+static inline bool fs_is_dir(const char *path) {
+    return dir_exists(path);
+}
+static inline int64_t file_size(const char *path) {
+    if (!path || !*path) return -1;
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return -1;
+    return ((int64_t)fad.nFileSizeHigh << 32) | (int64_t)fad.nFileSizeLow;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    return (int64_t)st.st_size;
+#endif
+}
+static inline int64_t file_mtime(const char *path) {
+    if (!path || !*path) return 0;
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return 0;
+    uint64_t ticks = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
+    uint64_t secs = ticks / 10000000ULL;
+    return secs > 11644473600ULL ? (int64_t)(secs - 11644473600ULL) : 0;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    return (int64_t)st.st_mtime;
+#endif
+}
+static inline bool file_copy(const char *src, const char *dst) {
+    if (!src || !dst || !*src || !*dst) return false;
+    FILE *in = fopen(src, "rb");
+    if (!in) return false;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return false; }
+    char buf[8192];
+    size_t n;
+    bool ok = true;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { ok = false; break; }
+    }
+    if (ferror(in)) ok = false;
+    fclose(in);
+    if (fclose(out) != 0) ok = false;
+    return ok;
+}
+static inline bool file_rename(const char *src, const char *dst) {
+    if (!src || !dst || !*src || !*dst) return false;
+#ifdef _WIN32
+    return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(src, dst) == 0;
+#endif
+}
+static inline bool dir_delete(const char *path) {
+    if (!path || !*path) return false;
+#ifdef _WIN32
+    return RemoveDirectoryA(path) != 0;
+#else
+    return rmdir(path) == 0;
+#endif
+}
+static inline bool dir_create_all(const char *path) {
+    if (!path || !*path) return false;
+    if (dir_exists(path)) return true;
+    size_t len = strlen(path);
+    char *tmp = (char *)malloc(len + 1);
+    if (!tmp) return false;
+    memcpy(tmp, path, len + 1);
+    for (size_t i = 1; i < len; i++) {
+        if (tmp[i] == '/' || tmp[i] == '\\') {
+            char saved = tmp[i];
+            tmp[i] = '\0';
+            if (tmp[0] && !(strlen(tmp) == 2 && tmp[1] == ':')) {
+                dir_create(tmp);
+            }
+            tmp[i] = saved;
+        }
+    }
+    bool ok = dir_create(tmp);
+    free(tmp);
+    return ok || dir_exists(path);
+}
+static inline const char *fs_temp_dir(void) {
+#ifdef _WIN32
+    const char *t = getenv("TEMP");
+    if (!t || !*t) t = getenv("TMP");
+    if (!t || !*t) t = ".";
+#else
+    const char *t = getenv("TMPDIR");
+    if (!t || !*t) t = "/tmp";
+#endif
+    size_t l = strlen(t);
+    while (l > 1 && (t[l - 1] == '/' || t[l - 1] == '\\')) l--;
+    char *out = _cadl_str_alloc(l + 1);
+    memcpy(out, t, l);
+    out[l] = '\0';
+    return out;
+}
+
+// --- Extended path primitives ---
+static inline const char *cwd(void) {
+    char buf[4096];
+#ifdef _WIN32
+    if (!GetCurrentDirectoryA((DWORD)sizeof(buf), buf)) return "";
+#else
+    if (!getcwd(buf, sizeof(buf))) return "";
+#endif
+    size_t l = strlen(buf);
+    char *out = _cadl_str_alloc(l + 1);
+    memcpy(out, buf, l + 1);
+    return out;
+}
+static inline bool path_is_abs(const char *p) {
+    if (!p || !*p) return false;
+    if (p[0] == '/' || p[0] == '\\') return true;
+    if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')) return true;
+    return false;
+}
+static inline const char *path_stem(const char *p) {
+    const char *base = path_basename(p);
+    if (!base || !*base) return "";
+    const char *dot = strrchr(base, '.');
+    if (!dot || dot == base) return base;
+    size_t n = (size_t)(dot - base);
+    char *out = _cadl_str_alloc(n + 1);
+    memcpy(out, base, n);
+    out[n] = '\0';
+    return out;
+}
+static inline const char *path_normalize(const char *p) {
+    if (!p || !*p) return ".";
+    size_t len = strlen(p);
+    char *work = (char *)malloc(len + 1);
+    if (!work) return p;
+    for (size_t i = 0; i <= len; i++) work[i] = (p[i] == '\\') ? '/' : p[i];
+    bool is_abs = (work[0] == '/');
+    char drive[4] = {0};
+    size_t start = 0;
+    if (len >= 2 && ((work[0] >= 'A' && work[0] <= 'Z') || (work[0] >= 'a' && work[0] <= 'z')) && work[1] == ':') {
+        drive[0] = work[0]; drive[1] = ':'; drive[2] = '\0';
+        start = 2;
+        if (work[start] == '/') { is_abs = true; start++; }
+    } else if (is_abs) {
+        start = 1;
+    }
+    const char **parts = (const char **)malloc((len + 2) * sizeof(char *));
+    int32_t np = 0;
+    char *tok = work + start;
+    while (*tok) {
+        while (*tok == '/') tok++;
+        if (!*tok) break;
+        char *end = tok;
+        while (*end && *end != '/') end++;
+        if (*end) *end++ = '\0';
+        if (strcmp(tok, ".") == 0) {
+            // skip
+        } else if (strcmp(tok, "..") == 0) {
+            if (np > 0 && strcmp(parts[np - 1], "..") != 0) np--;
+            else if (!is_abs) parts[np++] = "..";
+        } else {
+            parts[np++] = tok;
+        }
+        tok = end;
+    }
+    size_t total = strlen(drive) + (is_abs ? 1 : 0) + 1;
+    for (int32_t i = 0; i < np; i++) total += strlen(parts[i]) + 1;
+    char *out = _cadl_str_alloc(total + 2);
+    char *w = out;
+    if (drive[0]) { memcpy(w, drive, 2); w += 2; }
+    if (is_abs) *w++ = '/';
+    for (int32_t i = 0; i < np; i++) {
+        if (i > 0) *w++ = '/';
+        size_t pl = strlen(parts[i]);
+        memcpy(w, parts[i], pl);
+        w += pl;
+    }
+    if (w == out) *w++ = '.';
+    *w = '\0';
+    free(parts);
+    free(work);
+    return out;
+}
+static inline const char *path_abs(const char *p) {
+    if (!p || !*p) return cwd();
+#ifdef _WIN32
+    char buf[4096];
+    DWORD n = GetFullPathNameA(p, (DWORD)sizeof(buf), buf, NULL);
+    if (n > 0 && n < (DWORD)sizeof(buf)) {
+        char *out = _cadl_str_alloc((size_t)n + 1);
+        memcpy(out, buf, (size_t)n + 1);
+        return out;
+    }
+#endif
+    if (path_is_abs(p)) return path_normalize(p);
+    return path_normalize(path_join(cwd(), p));
+}
+
+// --- Process execution & PATH lookup ---
+static inline const char *which(const char *exe) {
+    if (!exe || !*exe) return "";
+    if (strchr(exe, '/') || strchr(exe, '\\')) {
+        return fs_is_file(exe) ? path_abs(exe) : "";
+    }
+    const char *path_env = getenv("PATH");
+    if (!path_env || !*path_env) return "";
+#ifdef _WIN32
+    const char sep = ';';
+#else
+    const char sep = ':';
+#endif
+    const char *cur = path_env;
+    while (*cur) {
+        const char *end = strchr(cur, sep);
+        size_t dlen = end ? (size_t)(end - cur) : strlen(cur);
+        if (dlen > 0) {
+            char *dir = (char *)malloc(dlen + 1);
+            memcpy(dir, cur, dlen);
+            dir[dlen] = '\0';
+            const char *cand = path_join(dir, exe);
+            if (fs_is_file(cand)) { free(dir); return cand; }
+#ifdef _WIN32
+            const char *cand_exe = str_concat(cand, ".exe");
+            if (fs_is_file(cand_exe)) { free(dir); return cand_exe; }
+            const char *cand_cmd = str_concat(cand, ".cmd");
+            if (fs_is_file(cand_cmd)) { free(dir); return cand_cmd; }
+#endif
+            free(dir);
+        }
+        if (!end) break;
+        cur = end + 1;
+    }
+    return "";
+}
+static inline int32_t proc_run(const char *cmd) {
+    if (!cmd || !*cmd) return -1;
+    int rc = system(cmd);
+    if (rc < 0) return -1;
+#ifdef _WIN32
+    return (int32_t)rc;
+#else
+    if ((rc & 0x7f) == 0) return (int32_t)((rc >> 8) & 0xff);
+    return (int32_t)rc;
+#endif
+}
+static inline const char *proc_exec(const char *cmd) {
+    if (!cmd || !*cmd) return "";
+#ifdef _WIN32
+    FILE *fp = _popen(cmd, "r");
+#else
+    FILE *fp = popen(cmd, "r");
+#endif
+    if (!fp) return "";
+    size_t cap = 4096, len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+#ifdef _WIN32
+        _pclose(fp);
+#else
+        pclose(fp);
+#endif
+        return "";
+    }
+    char chunk[1024];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof(chunk), fp)) > 0) {
+        if (len + n + 1 > cap) {
+            while (len + n + 1 > cap) cap *= 2;
+            buf = (char *)realloc(buf, cap);
+        }
+        memcpy(buf + len, chunk, n);
+        len += n;
+    }
+#ifdef _WIN32
+    _pclose(fp);
+#else
+    pclose(fp);
+#endif
+    char *out = _cadl_str_alloc(len + 1);
+    memcpy(out, buf, len);
+    out[len] = '\0';
+    free(buf);
+    return out;
+}
+static inline int32_t proc_exec_args(Vec_str args) {
+    if (!args || args->len <= 0) return -1;
+    size_t cap = 256, len = 0;
+    char *cmd = (char *)malloc(cap);
+    cmd[0] = '\0';
+    for (int32_t i = 0; i < args->len; i++) {
+        const char *a = args->data[i] ? args->data[i] : "";
+        size_t alen = strlen(a);
+        size_t need = len + alen * 2 + 8;
+        if (need > cap) { while (need > cap) cap *= 2; cmd = (char *)realloc(cmd, cap); }
+        if (i > 0) cmd[len++] = ' ';
+        bool quote = (alen == 0);
+        for (size_t j = 0; j < alen; j++) {
+            if (a[j] == ' ' || a[j] == '\t' || a[j] == '"' || a[j] == '\'' || a[j] == ';' || a[j] == '&' || a[j] == '|' || a[j] == '(' || a[j] == ')') {
+                quote = true; break;
+            }
+        }
+        if (quote) cmd[len++] = '"';
+        for (size_t j = 0; j < alen; j++) {
+            if (a[j] == '"') { cmd[len++] = '\\'; cmd[len++] = '"'; }
+            else cmd[len++] = a[j];
+        }
+        if (quote) cmd[len++] = '"';
+        cmd[len] = '\0';
+    }
+    int32_t rc = proc_run(cmd);
+    free(cmd);
+    return rc;
+}
+
+// --- O(1) Byte/Char Lexer Primitives ---
+static inline int32_t str_byte_at(const char *s, int32_t idx) {
+    if (!s || idx < 0) return -1;
+    size_t len = strlen(s);
+    if ((size_t)idx >= len) return -1;
+    return (int32_t)(unsigned char)s[idx];
+}
+static inline const char *str_from_byte(int32_t b) {
+    char *out = _cadl_str_alloc(2);
+    out[0] = (char)(b & 0xFF);
+    out[1] = '\0';
+    return out;
+}
+static inline int32_t str_index_of_from(const char *s, const char *sub, int32_t start) {
+    if (!s || !sub) return -1;
+    int32_t slen = (int32_t)strlen(s);
+    if (start < 0) start = 0;
+    if (start > slen) return -1;
+    const char *p = strstr(s + start, sub);
+    return p ? (int32_t)(p - s) : -1;
+}
+static inline bool char_is_alpha(int32_t b) {
+    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_';
+}
+static inline bool char_is_digit(int32_t b) {
+    return b >= '0' && b <= '9';
+}
+static inline bool char_is_alnum(int32_t b) {
+    return char_is_alpha(b) || char_is_digit(b);
+}
+static inline bool char_is_space(int32_t b) {
+    return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f';
+}
+static inline bool char_is_hex(int32_t b) {
+    return char_is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F');
+}
+
+// --- O(n) Amortized StringBuilder (sb_*) ---
+typedef struct {
+    char *data;
+    int32_t len;
+    int32_t cap;
+} _CadlStringBuilder;
+
+static inline void *sb_with_cap(int32_t cap) {
+    if (cap < 64) cap = 64;
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)malloc(sizeof(_CadlStringBuilder));
+    sb->cap = cap;
+    sb->len = 0;
+    sb->data = (char *)malloc((size_t)cap);
+    sb->data[0] = '\0';
+    return (void *)sb;
+}
+static inline void *sb_new(void) {
+    return sb_with_cap(256);
+}
+static inline void _cadl_sb_grow(_CadlStringBuilder *sb, int32_t extra) {
+    if (sb->len + extra + 1 <= sb->cap) return;
+    int32_t nc = sb->cap > 0 ? sb->cap : 64;
+    while (nc < sb->len + extra + 1) nc *= 2;
+    sb->data = (char *)realloc(sb->data, (size_t)nc);
+    sb->cap = nc;
+}
+static inline void sb_push(void *p, const char *s) {
+    if (!p || !s) return;
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)p;
+    int32_t n = (int32_t)strlen(s);
+    if (n <= 0) return;
+    _cadl_sb_grow(sb, n);
+    memcpy(sb->data + sb->len, s, (size_t)n);
+    sb->len += n;
+    sb->data[sb->len] = '\0';
+}
+static inline void sb_push_line(void *p, const char *s) {
+    if (!p) return;
+    if (s && *s) sb_push(p, s);
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)p;
+    _cadl_sb_grow(sb, 1);
+    sb->data[sb->len++] = '\n';
+    sb->data[sb->len] = '\0';
+}
+static inline void sb_push_byte(void *p, int32_t b) {
+    if (!p) return;
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)p;
+    _cadl_sb_grow(sb, 1);
+    sb->data[sb->len++] = (char)(b & 0xFF);
+    sb->data[sb->len] = '\0';
+}
+static inline void sb_push_i32(void *p, int32_t v) {
+    char tmp[32];
+    snprintf(tmp, sizeof(tmp), "%d", v);
+    sb_push(p, tmp);
+}
+static inline void sb_push_i64(void *p, int64_t v) {
+    char tmp[32];
+    snprintf(tmp, sizeof(tmp), "%lld", (long long)v);
+    sb_push(p, tmp);
+}
+static inline int32_t sb_len(void *p) {
+    if (!p) return 0;
+    return ((_CadlStringBuilder *)p)->len;
+}
+static inline void sb_clear(void *p) {
+    if (!p) return;
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)p;
+    sb->len = 0;
+    if (sb->data) sb->data[0] = '\0';
+}
+static inline const char *sb_to_str(void *p) {
+    if (!p) return "";
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)p;
+    char *out = _cadl_str_alloc((size_t)sb->len + 1);
+    memcpy(out, sb->data, (size_t)sb->len);
+    out[sb->len] = '\0';
+    return out;
+}
+static inline void sb_free(void *p) {
+    if (!p) return;
+    _CadlStringBuilder *sb = (_CadlStringBuilder *)p;
+    free(sb->data);
+    sb->data = NULL;
+    sb->len = 0;
+    sb->cap = 0;
+    free(sb);
 }
 
 // =====================================================================
@@ -5229,6 +5946,505 @@ static inline int32_t gl_particles_count(void) {
     return n;
 }
 
+// [CADL v12 Phase 2A: Legacy 3D runtime extracted to C_LEGACY_3D_RUNTIME; modern 3D lives in packages/cadl-gfx/]
+
+// =====================================================================
+// CADL v10.3.0: Live DLL/SO Hot-Reload & Persistent State Block Runtime
+// =====================================================================
+#ifndef _WIN32
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+typedef struct {
+    char name[64];
+    int32_t kind; /* 1=i32, 2=f32, 3=i64, 4=f64, 5=bool, 6=str */
+    int32_t i32_v;
+    float f32_v;
+    int64_t i64_v;
+    double f64_v;
+    bool bool_v;
+    char str_v[128];
+} _CadlHotField;
+
+typedef struct {
+    int32_t cap;
+    double *slots;
+    int32_t schema_version;
+    uint64_t schema_hash;
+    int32_t migration_count;
+    int32_t field_count;
+    int32_t field_cap;
+    _CadlHotField *fields;
+} _CadlHotState;
+
+static inline void *hot_state_alloc(int32_t slots) {
+    if (slots < 1) slots = 1;
+    _CadlHotState *st = (_CadlHotState *)calloc(1, sizeof(_CadlHotState));
+    if (!st) return NULL;
+    st->cap = slots;
+    st->slots = (double *)calloc((size_t)slots, sizeof(double));
+    return (void *)st;
+}
+
+static inline void hot_state_free(void *p) {
+    if (!p) return;
+    _CadlHotState *st = (_CadlHotState *)p;
+    free(st->slots);
+    free(st->fields);
+    free(st);
+}
+
+static inline uint64_t _cadl_hot_schema_hash(int32_t ver, const char *spec) {
+    uint64_t h = 1469598103934665603ULL ^ (uint64_t)(uint32_t)ver;
+    h *= 1099511628211ULL;
+    if (spec) {
+        for (const unsigned char *p = (const unsigned char *)spec; *p; p++) {
+            h ^= (uint64_t)(*p);
+            h *= 1099511628211ULL;
+        }
+    }
+    return h;
+}
+
+static inline _CadlHotField *_cadl_hot_find_field(_CadlHotState *st, const char *name) {
+    if (!st || !name) return NULL;
+    for (int32_t i = 0; i < st->field_count; i++) {
+        if (strcmp(st->fields[i].name, name) == 0) return &st->fields[i];
+    }
+    return NULL;
+}
+
+static inline _CadlHotField *_cadl_hot_upsert_field(_CadlHotState *st, const char *name, int32_t kind) {
+    if (!st || !name || !*name) return NULL;
+    _CadlHotField *ex = _cadl_hot_find_field(st, name);
+    if (ex) { ex->kind = kind; return ex; }
+    if (st->field_count >= st->field_cap) {
+        int32_t nc = st->field_cap < 16 ? 16 : st->field_cap * 2;
+        _CadlHotField *nf = (_CadlHotField *)realloc(st->fields, (size_t)nc * sizeof(_CadlHotField));
+        if (!nf) return NULL;
+        st->fields = nf;
+        st->field_cap = nc;
+    }
+    _CadlHotField *f = &st->fields[st->field_count++];
+    memset(f, 0, sizeof(*f));
+    snprintf(f->name, sizeof(f->name), "%s", name);
+    f->kind = kind;
+    return f;
+}
+
+static inline int32_t _cadl_hot_parse_kind(const char *t, size_t n) {
+    if (n == 3 && memcmp(t, "i32", 3) == 0) return 1;
+    if (n == 3 && memcmp(t, "f32", 3) == 0) return 2;
+    if (n == 3 && memcmp(t, "i64", 3) == 0) return 3;
+    if (n == 3 && memcmp(t, "f64", 3) == 0) return 4;
+    if (n == 4 && memcmp(t, "bool", 4) == 0) return 5;
+    if (n == 3 && memcmp(t, "str", 3) == 0) return 6;
+    return 2;
+}
+
+static inline double _cadl_hot_field_as_num(const _CadlHotField *f) {
+    if (!f) return 0.0;
+    if (f->kind == 1) return (double)f->i32_v;
+    if (f->kind == 2) return (double)f->f32_v;
+    if (f->kind == 3) return (double)f->i64_v;
+    if (f->kind == 4) return f->f64_v;
+    if (f->kind == 5) return f->bool_v ? 1.0 : 0.0;
+    return 0.0;
+}
+
+static inline void _cadl_hot_field_set_num(_CadlHotField *f, double v) {
+    if (!f) return;
+    if (f->kind == 1) f->i32_v = (int32_t)v;
+    else if (f->kind == 2) f->f32_v = (float)v;
+    else if (f->kind == 3) f->i64_v = (int64_t)v;
+    else if (f->kind == 4) f->f64_v = v;
+    else if (f->kind == 5) f->bool_v = (v != 0.0);
+}
+
+static inline int32_t hot_state_migrate(void *p, int32_t schema_ver, const char *schema_spec) {
+    if (!p || !schema_spec) return 0;
+    _CadlHotState *st = (_CadlHotState *)p;
+    uint64_t new_h = _cadl_hot_schema_hash(schema_ver, schema_spec);
+    if (st->schema_version == schema_ver && st->schema_hash == new_h) {
+        return 0; /* O(1) no-op: schema unchanged */
+    }
+
+    int32_t new_cap = 16, new_count = 0;
+    _CadlHotField *new_fields = (_CadlHotField *)calloc((size_t)new_cap, sizeof(_CadlHotField));
+    if (!new_fields) return 0;
+
+    const char *cur = schema_spec;
+    while (*cur) {
+        while (*cur == ' ' || *cur == ',' || *cur == ';' || *cur == '\t' || *cur == '\n') cur++;
+        if (!*cur) break;
+        const char *seg_end = cur;
+        while (*seg_end && *seg_end != ',' && *seg_end != ';') seg_end++;
+
+        const char *colon = NULL;
+        const char *eq = NULL;
+        for (const char *q = cur; q < seg_end; q++) {
+            if (*q == ':' && !colon) colon = q;
+            else if (*q == '=' && !eq) eq = q;
+        }
+        if (colon && colon > cur) {
+            const char *ns = cur, *ne = colon;
+            while (ns < ne && *ns == ' ') ns++;
+            while (ne > ns && ne[-1] == ' ') ne--;
+            size_t nlen = (size_t)(ne - ns);
+            if (nlen >= 63) nlen = 63;
+
+            const char *ts = colon + 1;
+            const char *te = eq ? eq : seg_end;
+            while (ts < te && *ts == ' ') ts++;
+            while (te > ts && te[-1] == ' ') te--;
+            int32_t kind = _cadl_hot_parse_kind(ts, (size_t)(te - ts));
+
+            if (new_count >= new_cap) {
+                new_cap *= 2;
+                _CadlHotField *grown = (_CadlHotField *)realloc(new_fields, (size_t)new_cap * sizeof(_CadlHotField));
+                if (!grown) { free(new_fields); return 0; }
+                new_fields = grown;
+            }
+            _CadlHotField *nf = &new_fields[new_count++];
+            memset(nf, 0, sizeof(*nf));
+            memcpy(nf->name, ns, nlen);
+            nf->name[nlen] = '\0';
+            nf->kind = kind;
+
+            _CadlHotField *old = _cadl_hot_find_field(st, nf->name);
+            if (old) {
+                if (old->kind == kind) {
+                    *nf = *old;
+                } else if (old->kind != 6 && kind != 6) {
+                    /* Safe numeric widening/conversion (e.g. i32 <-> f32 <-> i64 <-> f64 <-> bool) */
+                    _cadl_hot_field_set_num(nf, _cadl_hot_field_as_num(old));
+                }
+            } else if (eq && eq + 1 < seg_end) {
+                /* Initialize newly added field from declared default */
+                const char *ds = eq + 1;
+                const char *de = seg_end;
+                while (ds < de && *ds == ' ') ds++;
+                while (de > ds && de[-1] == ' ') de--;
+                char dbuf[128];
+                size_t dlen = (size_t)(de - ds);
+                if (dlen >= sizeof(dbuf)) dlen = sizeof(dbuf) - 1;
+                memcpy(dbuf, ds, dlen);
+                dbuf[dlen] = '\0';
+                if (kind == 1) nf->i32_v = (int32_t)strtol(dbuf, NULL, 10);
+                else if (kind == 2) nf->f32_v = strtof(dbuf, NULL);
+                else if (kind == 3) nf->i64_v = (int64_t)strtoll(dbuf, NULL, 10);
+                else if (kind == 4) nf->f64_v = strtod(dbuf, NULL);
+                else if (kind == 5) nf->bool_v = (strcmp(dbuf, "true") == 0 || strcmp(dbuf, "1") == 0);
+                else if (kind == 6) snprintf(nf->str_v, sizeof(nf->str_v), "%s", dbuf);
+            }
+        }
+        cur = seg_end;
+    }
+
+    free(st->fields);
+    st->fields = new_fields;
+    st->field_count = new_count;
+    st->field_cap = new_cap;
+    st->schema_version = schema_ver;
+    st->schema_hash = new_h;
+    st->migration_count++;
+    return 1;
+}
+
+static inline int32_t hot_state_version(void *p) {
+    return p ? ((_CadlHotState *)p)->schema_version : 0;
+}
+
+static inline int32_t hot_state_migrations(void *p) {
+    return p ? ((_CadlHotState *)p)->migration_count : 0;
+}
+
+static inline int32_t hot_state_field_count(void *p) {
+    return p ? ((_CadlHotState *)p)->field_count : 0;
+}
+
+static inline bool hot_state_has(void *p, const char *name) {
+    return _cadl_hot_find_field((_CadlHotState *)p, name) != NULL;
+}
+
+static inline int32_t hot_state_get_field_i32(void *p, const char *name) {
+    _CadlHotField *f = _cadl_hot_find_field((_CadlHotState *)p, name);
+    if (!f) return 0;
+    return (f->kind == 1) ? f->i32_v : (int32_t)_cadl_hot_field_as_num(f);
+}
+
+static inline void hot_state_set_field_i32(void *p, const char *name, int32_t val) {
+    _CadlHotField *f = _cadl_hot_upsert_field((_CadlHotState *)p, name, 1);
+    if (f) f->i32_v = val;
+}
+
+static inline int64_t hot_state_get_field_i64(void *p, const char *name) {
+    _CadlHotField *f = _cadl_hot_find_field((_CadlHotState *)p, name);
+    if (!f) return 0;
+    return (f->kind == 3) ? f->i64_v : (int64_t)_cadl_hot_field_as_num(f);
+}
+
+static inline void hot_state_set_field_i64(void *p, const char *name, int64_t val) {
+    _CadlHotField *f = _cadl_hot_upsert_field((_CadlHotState *)p, name, 3);
+    if (f) f->i64_v = val;
+}
+
+static inline float hot_state_get_field_f32(void *p, const char *name) {
+    _CadlHotField *f = _cadl_hot_find_field((_CadlHotState *)p, name);
+    if (!f) return 0.0f;
+    return (f->kind == 2) ? f->f32_v : (float)_cadl_hot_field_as_num(f);
+}
+
+static inline void hot_state_set_field_f32(void *p, const char *name, float val) {
+    _CadlHotField *f = _cadl_hot_upsert_field((_CadlHotState *)p, name, 2);
+    if (f) f->f32_v = val;
+}
+
+static inline double hot_state_get_field_f64(void *p, const char *name) {
+    _CadlHotField *f = _cadl_hot_find_field((_CadlHotState *)p, name);
+    if (!f) return 0.0;
+    return (f->kind == 4) ? f->f64_v : _cadl_hot_field_as_num(f);
+}
+
+static inline void hot_state_set_field_f64(void *p, const char *name, double val) {
+    _CadlHotField *f = _cadl_hot_upsert_field((_CadlHotState *)p, name, 4);
+    if (f) f->f64_v = val;
+}
+
+static inline bool hot_state_get_field_bool(void *p, const char *name) {
+    _CadlHotField *f = _cadl_hot_find_field((_CadlHotState *)p, name);
+    if (!f) return false;
+    return (f->kind == 5) ? f->bool_v : (_cadl_hot_field_as_num(f) != 0.0);
+}
+
+static inline void hot_state_set_field_bool(void *p, const char *name, bool val) {
+    _CadlHotField *f = _cadl_hot_upsert_field((_CadlHotState *)p, name, 5);
+    if (f) f->bool_v = val;
+}
+
+static inline const char *hot_state_get_field_str(void *p, const char *name) {
+    _CadlHotField *f = _cadl_hot_find_field((_CadlHotState *)p, name);
+    if (!f || f->kind != 6) return "";
+    return f->str_v;
+}
+
+static inline void hot_state_set_field_str(void *p, const char *name, const char *val) {
+    _CadlHotField *f = _cadl_hot_upsert_field((_CadlHotState *)p, name, 6);
+    if (f && val != f->str_v) snprintf(f->str_v, sizeof(f->str_v), "%s", val ? val : "");
+}
+
+static inline int32_t hot_state_get_i32(void *p, int32_t idx) {
+    if (!p) return 0;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return 0;
+    return (int32_t)st->slots[idx];
+}
+
+static inline void hot_state_set_i32(void *p, int32_t idx, int32_t val) {
+    if (!p) return;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return;
+    st->slots[idx] = (double)val;
+}
+
+static inline float hot_state_get_f32(void *p, int32_t idx) {
+    if (!p) return 0.0f;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return 0.0f;
+    return (float)st->slots[idx];
+}
+
+static inline void hot_state_set_f32(void *p, int32_t idx, float val) {
+    if (!p) return;
+    _CadlHotState *st = (_CadlHotState *)p;
+    if (idx < 0 || idx >= st->cap) return;
+    st->slots[idx] = (double)val;
+}
+
+typedef struct {
+    char src_path[512];
+    char shadow_path[560];
+    void *handle;
+    int64_t last_mtime;
+    int64_t last_size;
+    int32_t version;
+    int32_t seq;
+} _CadlHotLib;
+
+static inline int _cadl_hot_stat(const char *path, int64_t *out_mtime, int64_t *out_size) {
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return 0;
+    uint64_t mt = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
+    uint64_t sz = ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
+    *out_mtime = (int64_t)mt;
+    *out_size = (int64_t)sz;
+    return 1;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    *out_mtime = (int64_t)st.st_mtime;
+    *out_size = (int64_t)st.st_size;
+    return 1;
+#endif
+}
+
+static inline int _cadl_hot_copy_file(const char *src, const char *dst) {
+#ifdef _WIN32
+    for (int _r = 0; _r < 8; _r++) {
+        if (CopyFileA(src, dst, FALSE)) return 1;
+        Sleep(10);
+    }
+    return 0;
+#else
+    FILE *in = fopen(src, "rb");
+    if (!in) return 0;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return 0; }
+    char buf[16384];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); return 0; }
+    }
+    fclose(in);
+    fclose(out);
+    return 1;
+#endif
+}
+
+static inline void _cadl_hot_unload_only(_CadlHotLib *lib) {
+    if (!lib) return;
+    if (lib->handle) {
+#ifdef _WIN32
+        FreeLibrary((HMODULE)lib->handle);
+#else
+        dlclose(lib->handle);
+#endif
+        lib->handle = NULL;
+    }
+    if (lib->shadow_path[0]) {
+#ifdef _WIN32
+        DeleteFileA(lib->shadow_path);
+#else
+        remove(lib->shadow_path);
+#endif
+        lib->shadow_path[0] = '\0';
+    }
+}
+
+static inline int _cadl_hot_load_now(_CadlHotLib *lib) {
+    int64_t mt = 0, sz = 0;
+    if (!_cadl_hot_stat(lib->src_path, &mt, &sz) || sz <= 0) return 0;
+    int32_t next_seq = lib->seq + 1;
+    char new_shadow[560];
+#ifdef _WIN32
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+    snprintf(new_shadow, sizeof(new_shadow), "%s.hot_%lu_%d.dll", lib->src_path, pid, next_seq);
+#else
+    unsigned long pid = (unsigned long)getpid();
+    snprintf(new_shadow, sizeof(new_shadow), "%s.hot_%lu_%d.so", lib->src_path, pid, next_seq);
+#endif
+    if (!_cadl_hot_copy_file(lib->src_path, new_shadow)) return 0;
+#ifdef _WIN32
+    void *h = (void *)LoadLibraryA(new_shadow);
+#else
+    chmod(new_shadow, 0755);
+    void *h = dlopen(new_shadow, RTLD_LAZY | RTLD_LOCAL);
+#endif
+    if (!h) {
+#ifdef _WIN32
+        DeleteFileA(new_shadow);
+#else
+        const char *derr = dlerror();
+        if (derr) fprintf(stderr, "[cadl hot] dlopen(%s) failed: %s\n", new_shadow, derr);
+        remove(new_shadow);
+#endif
+        return 0;
+    }
+    _cadl_hot_unload_only(lib);
+    lib->handle = h;
+    snprintf(lib->shadow_path, sizeof(lib->shadow_path), "%s", new_shadow);
+    lib->last_mtime = mt;
+    lib->last_size = sz;
+    lib->seq = next_seq;
+    lib->version += 1;
+    return 1;
+}
+
+static inline void *hot_open(const char *path) {
+    if (!path || !path[0]) return NULL;
+    _CadlHotLib *lib = (_CadlHotLib *)calloc(1, sizeof(_CadlHotLib));
+    if (!lib) return NULL;
+    snprintf(lib->src_path, sizeof(lib->src_path), "%s", path);
+    if (!_cadl_hot_load_now(lib)) {
+        free(lib);
+        return NULL;
+    }
+    return (void *)lib;
+}
+
+static inline bool hot_reload(void *p) {
+    if (!p) return false;
+    _CadlHotLib *lib = (_CadlHotLib *)p;
+    int64_t mt = 0, sz = 0;
+    if (!_cadl_hot_stat(lib->src_path, &mt, &sz) || sz <= 0) return false;
+    if (mt == lib->last_mtime && sz == lib->last_size) return false;
+    return _cadl_hot_load_now(lib) ? true : false;
+}
+
+static inline bool hot_force_reload(void *p) {
+    if (!p) return false;
+    _CadlHotLib *lib = (_CadlHotLib *)p;
+    return _cadl_hot_load_now(lib) ? true : false;
+}
+
+static inline int32_t hot_version(void *p) {
+    if (!p) return 0;
+    return ((_CadlHotLib *)p)->version;
+}
+
+static inline void *_cadl_hot_sym(_CadlHotLib *lib, const char *name) {
+    if (!lib || !lib->handle || !name) return NULL;
+#ifdef _WIN32
+    return (void *)GetProcAddress((HMODULE)lib->handle, name);
+#else
+    return dlsym(lib->handle, name);
+#endif
+}
+
+static inline int32_t hot_call_i32(void *p, const char *name, int32_t arg) {
+    typedef int32_t (*_fn_t)(int32_t);
+    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
+    if (!sym) return 0;
+    return ((_fn_t)sym)(arg);
+}
+
+static inline float hot_call_f32(void *p, const char *name, float arg) {
+    typedef float (*_fn_t)(float);
+    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
+    if (!sym) return 0.0f;
+    return ((_fn_t)sym)(arg);
+}
+
+static inline int32_t hot_call_state(void *p, const char *name, void *state, float dt) {
+    typedef int32_t (*_fn_t)(void *, float);
+    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
+    if (!sym) return 0;
+    return ((_fn_t)sym)(state, dt);
+}
+
+static inline void hot_close(void *p) {
+    if (!p) return;
+    _CadlHotLib *lib = (_CadlHotLib *)p;
+    _cadl_hot_unload_only(lib);
+    free(lib);
+}
+
+"""
+
+C_LEGACY_3D_RUNTIME = r"""
 // OpenGL 3D renderer, textures, OBJ meshes & GLSL
 // =====================================================================
 static int32_t _cadl_gl_w = 1280;
@@ -6652,6 +7868,8 @@ static void gl_sky_gradient(int32_t top_col, int32_t horiz_col, int32_t bot_col)
     glDisable(GL_LIGHTING);
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_FOG);
+    GLboolean _sky_had_cull = glIsEnabled(GL_CULL_FACE);
+    glDisable(GL_CULL_FACE);
     glDepthMask(GL_FALSE);
     glPushMatrix();
     glTranslatef(_cadl_cam_eye[0], _cadl_cam_eye[1], _cadl_cam_eye[2]);
@@ -6678,6 +7896,7 @@ static void gl_sky_gradient(int32_t top_col, int32_t horiz_col, int32_t bot_col)
     }
     glPopMatrix();
     glDepthMask(GL_TRUE);
+    if (_sky_had_cull) glEnable(GL_CULL_FACE);
     if (_cadl_fog_enabled) glEnable(GL_FOG);
     glEnable(GL_LIGHTING);
 }
@@ -8719,239 +9938,6 @@ static void gl_gltf_draw_anim(int32_t id, float time_sec, float x, float y, floa
 
 static inline void gl_gltf_draw(int32_t id, float x, float y, float z, float scale, float rx, float ry, float rz, int32_t rgb, int32_t tex_id) {
     gl_gltf_draw_anim(id, 0.0f, x, y, z, scale, rx, ry, rz, rgb, tex_id);
-}
-
-// =====================================================================
-// CADL v10.3.0: Live DLL/SO Hot-Reload & Persistent State Block Runtime
-// =====================================================================
-#ifndef _WIN32
-#include <dlfcn.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
-typedef struct {
-    int32_t cap;
-    double *slots;
-} _CadlHotState;
-
-static inline void *hot_state_alloc(int32_t slots) {
-    if (slots < 1) slots = 1;
-    _CadlHotState *st = (_CadlHotState *)calloc(1, sizeof(_CadlHotState));
-    if (!st) return NULL;
-    st->cap = slots;
-    st->slots = (double *)calloc((size_t)slots, sizeof(double));
-    return (void *)st;
-}
-
-static inline void hot_state_free(void *p) {
-    if (!p) return;
-    _CadlHotState *st = (_CadlHotState *)p;
-    free(st->slots);
-    free(st);
-}
-
-static inline int32_t hot_state_get_i32(void *p, int32_t idx) {
-    if (!p) return 0;
-    _CadlHotState *st = (_CadlHotState *)p;
-    if (idx < 0 || idx >= st->cap) return 0;
-    return (int32_t)st->slots[idx];
-}
-
-static inline void hot_state_set_i32(void *p, int32_t idx, int32_t val) {
-    if (!p) return;
-    _CadlHotState *st = (_CadlHotState *)p;
-    if (idx < 0 || idx >= st->cap) return;
-    st->slots[idx] = (double)val;
-}
-
-static inline float hot_state_get_f32(void *p, int32_t idx) {
-    if (!p) return 0.0f;
-    _CadlHotState *st = (_CadlHotState *)p;
-    if (idx < 0 || idx >= st->cap) return 0.0f;
-    return (float)st->slots[idx];
-}
-
-static inline void hot_state_set_f32(void *p, int32_t idx, float val) {
-    if (!p) return;
-    _CadlHotState *st = (_CadlHotState *)p;
-    if (idx < 0 || idx >= st->cap) return;
-    st->slots[idx] = (double)val;
-}
-
-typedef struct {
-    char src_path[512];
-    char shadow_path[560];
-    void *handle;
-    int64_t last_mtime;
-    int64_t last_size;
-    int32_t version;
-    int32_t seq;
-} _CadlHotLib;
-
-static inline int _cadl_hot_stat(const char *path, int64_t *out_mtime, int64_t *out_size) {
-#ifdef _WIN32
-    WIN32_FILE_ATTRIBUTE_DATA fad;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &fad)) return 0;
-    uint64_t mt = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
-    uint64_t sz = ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
-    *out_mtime = (int64_t)mt;
-    *out_size = (int64_t)sz;
-    return 1;
-#else
-    struct stat st;
-    if (stat(path, &st) != 0) return 0;
-    *out_mtime = (int64_t)st.st_mtime;
-    *out_size = (int64_t)st.st_size;
-    return 1;
-#endif
-}
-
-static inline int _cadl_hot_copy_file(const char *src, const char *dst) {
-#ifdef _WIN32
-    return CopyFileA(src, dst, FALSE) ? 1 : 0;
-#else
-    FILE *in = fopen(src, "rb");
-    if (!in) return 0;
-    FILE *out = fopen(dst, "wb");
-    if (!out) { fclose(in); return 0; }
-    char buf[16384];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) { fclose(in); fclose(out); return 0; }
-    }
-    fclose(in);
-    fclose(out);
-    return 1;
-#endif
-}
-
-static inline void _cadl_hot_unload_only(_CadlHotLib *lib) {
-    if (!lib) return;
-    if (lib->handle) {
-#ifdef _WIN32
-        FreeLibrary((HMODULE)lib->handle);
-#else
-        dlclose(lib->handle);
-#endif
-        lib->handle = NULL;
-    }
-    if (lib->shadow_path[0]) {
-#ifdef _WIN32
-        DeleteFileA(lib->shadow_path);
-#else
-        remove(lib->shadow_path);
-#endif
-        lib->shadow_path[0] = '\0';
-    }
-}
-
-static inline int _cadl_hot_load_now(_CadlHotLib *lib) {
-    int64_t mt = 0, sz = 0;
-    if (!_cadl_hot_stat(lib->src_path, &mt, &sz) || sz <= 0) return 0;
-    int32_t next_seq = lib->seq + 1;
-    char new_shadow[560];
-#ifdef _WIN32
-    unsigned long pid = (unsigned long)GetCurrentProcessId();
-    snprintf(new_shadow, sizeof(new_shadow), "%s.hot_%lu_%d.dll", lib->src_path, pid, next_seq);
-#else
-    unsigned long pid = (unsigned long)getpid();
-    snprintf(new_shadow, sizeof(new_shadow), "%s.hot_%lu_%d.so", lib->src_path, pid, next_seq);
-#endif
-    if (!_cadl_hot_copy_file(lib->src_path, new_shadow)) return 0;
-#ifdef _WIN32
-    void *h = (void *)LoadLibraryA(new_shadow);
-#else
-    chmod(new_shadow, 0755);
-    void *h = dlopen(new_shadow, RTLD_LAZY | RTLD_LOCAL);
-#endif
-    if (!h) {
-#ifdef _WIN32
-        DeleteFileA(new_shadow);
-#else
-        const char *derr = dlerror();
-        if (derr) fprintf(stderr, "[cadl hot] dlopen(%s) failed: %s\n", new_shadow, derr);
-        remove(new_shadow);
-#endif
-        return 0;
-    }
-    _cadl_hot_unload_only(lib);
-    lib->handle = h;
-    snprintf(lib->shadow_path, sizeof(lib->shadow_path), "%s", new_shadow);
-    lib->last_mtime = mt;
-    lib->last_size = sz;
-    lib->seq = next_seq;
-    lib->version += 1;
-    return 1;
-}
-
-static inline void *hot_open(const char *path) {
-    if (!path || !path[0]) return NULL;
-    _CadlHotLib *lib = (_CadlHotLib *)calloc(1, sizeof(_CadlHotLib));
-    if (!lib) return NULL;
-    snprintf(lib->src_path, sizeof(lib->src_path), "%s", path);
-    if (!_cadl_hot_load_now(lib)) {
-        free(lib);
-        return NULL;
-    }
-    return (void *)lib;
-}
-
-static inline bool hot_reload(void *p) {
-    if (!p) return false;
-    _CadlHotLib *lib = (_CadlHotLib *)p;
-    int64_t mt = 0, sz = 0;
-    if (!_cadl_hot_stat(lib->src_path, &mt, &sz) || sz <= 0) return false;
-    if (mt == lib->last_mtime && sz == lib->last_size) return false;
-    return _cadl_hot_load_now(lib) ? true : false;
-}
-
-static inline bool hot_force_reload(void *p) {
-    if (!p) return false;
-    _CadlHotLib *lib = (_CadlHotLib *)p;
-    return _cadl_hot_load_now(lib) ? true : false;
-}
-
-static inline int32_t hot_version(void *p) {
-    if (!p) return 0;
-    return ((_CadlHotLib *)p)->version;
-}
-
-static inline void *_cadl_hot_sym(_CadlHotLib *lib, const char *name) {
-    if (!lib || !lib->handle || !name) return NULL;
-#ifdef _WIN32
-    return (void *)GetProcAddress((HMODULE)lib->handle, name);
-#else
-    return dlsym(lib->handle, name);
-#endif
-}
-
-static inline int32_t hot_call_i32(void *p, const char *name, int32_t arg) {
-    typedef int32_t (*_fn_t)(int32_t);
-    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
-    if (!sym) return 0;
-    return ((_fn_t)sym)(arg);
-}
-
-static inline float hot_call_f32(void *p, const char *name, float arg) {
-    typedef float (*_fn_t)(float);
-    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
-    if (!sym) return 0.0f;
-    return ((_fn_t)sym)(arg);
-}
-
-static inline int32_t hot_call_state(void *p, const char *name, void *state, float dt) {
-    typedef int32_t (*_fn_t)(void *, float);
-    void *sym = _cadl_hot_sym((_CadlHotLib *)p, name);
-    if (!sym) return 0;
-    return ((_fn_t)sym)(state, dt);
-}
-
-static inline void hot_close(void *p) {
-    if (!p) return;
-    _CadlHotLib *lib = (_CadlHotLib *)p;
-    _cadl_hot_unload_only(lib);
-    free(lib);
 }
 
 """

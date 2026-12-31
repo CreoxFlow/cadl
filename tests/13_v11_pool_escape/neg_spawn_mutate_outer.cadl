@@ -1,0 +1,10 @@
+// EXPECT ERROR: mutating outer local variable inside spawn
+fn main() {
+    let count: i32 = 0;
+    let t = spawn {
+        count = count + 1;
+        return count;
+    };
+    let r: i32 = t.join();
+    print(r);
+}

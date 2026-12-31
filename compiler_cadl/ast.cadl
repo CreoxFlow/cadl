@@ -1,0 +1,267 @@
+// CADL v13 Self-Hosted Compiler — AST, Token Types, Program Arena & Diagnostics
+
+enum TokKind {
+    TK_EOF,
+    TK_IDENT,
+    TK_INT,
+    TK_FLOAT,
+    TK_STR,
+    TK_FN,
+    TK_STRUCT,
+    TK_ENUM,
+    TK_CONST,
+    TK_LET,
+    TK_MUT,
+    TK_IF,
+    TK_ELSE,
+    TK_WHILE,
+    TK_FOR,
+    TK_IN,
+    TK_RETURN,
+    TK_BREAK,
+    TK_CONTINUE,
+    TK_IMPORT,
+    TK_TRUE,
+    TK_FALSE,
+    TK_PUB,
+    TK_AS,
+    TK_FREE,
+    TK_LPAREN,
+    TK_RPAREN,
+    TK_LBRACE,
+    TK_RBRACE,
+    TK_LBRACKET,
+    TK_RBRACKET,
+    TK_COMMA,
+    TK_COLON,
+    TK_COLONCOLON,
+    TK_SEMI,
+    TK_DOT,
+    TK_DOTDOT,
+    TK_ARROW,
+    TK_EQ,
+    TK_EQEQ,
+    TK_BANGEQ,
+    TK_LT,
+    TK_LTEQ,
+    TK_GT,
+    TK_GTEQ,
+    TK_PLUS,
+    TK_MINUS,
+    TK_STAR,
+    TK_SLASH,
+    TK_PERCENT,
+    TK_BANG,
+    TK_ANDAND,
+    TK_OROR,
+    TK_PLUSEQ,
+    TK_MINUSEQ,
+    TK_STAREQ,
+    TK_SLASHEQ
+}
+
+struct Token {
+    kind: TokKind,
+    text: str,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+enum NodeKind {
+    ND_BLOCK,
+    ND_LET,
+    ND_ASSIGN,
+    ND_IF,
+    ND_WHILE,
+    ND_FOR_RANGE,
+    ND_FOR_IN,
+    ND_RETURN,
+    ND_BREAK,
+    ND_CONTINUE,
+    ND_FREE,
+    ND_EXPR_STMT,
+    ND_INT_LIT,
+    ND_FLOAT_LIT,
+    ND_STR_LIT,
+    ND_BOOL_LIT,
+    ND_IDENT,
+    ND_BINOP,
+    ND_UNARY,
+    ND_CALL,
+    ND_METHOD_CALL,
+    ND_FIELD,
+    ND_INDEX,
+    ND_STRUCT_LIT,
+    ND_ENUM_LIT,
+    ND_VEC_ALLOC,
+    ND_MAP_ALLOC,
+    ND_CAST
+}
+
+struct Node {
+    kind: NodeKind,
+    name: str,
+    text: str,
+    type_name: str,
+    op: str,
+    left: i32,
+    right: i32,
+    extra: i32,
+    flag: i32,
+    child_start: i32,
+    child_count: i32,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+struct FieldDecl {
+    name: str,
+    type_name: str
+}
+
+struct ParamDecl {
+    name: str,
+    type_name: str,
+    is_mut: i32
+}
+
+struct StructDecl {
+    name: str,
+    field_start: i32,
+    field_count: i32,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+struct EnumDecl {
+    name: str,
+    var_start: i32,
+    var_count: i32,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+struct ConstDecl {
+    name: str,
+    type_name: str,
+    expr_id: i32,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+struct FnDecl {
+    name: str,
+    param_start: i32,
+    param_count: i32,
+    ret_type: str,
+    body_id: i32,
+    is_pub: i32,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+struct Program {
+    imports: vec<str>,
+    enums: vec<EnumDecl>,
+    enum_variants: vec<str>,
+    structs: vec<StructDecl>,
+    struct_fields: vec<FieldDecl>,
+    consts: vec<ConstDecl>,
+    fns: vec<FnDecl>,
+    fn_params: vec<ParamDecl>,
+    nodes: vec<Node>,
+    node_types: vec<str>,
+    child_ids: vec<i32>,
+    lit_field_names: vec<str>,
+    lit_field_vals: vec<i32>,
+    struct_map: map<str, i32>,
+    enum_map: map<str, i32>,
+    fn_map: map<str, i32>,
+    const_map: map<str, i32>,
+    errors: vec<i32>
+}
+
+fn program_new() -> Program {
+    let errs = vec<i32>();
+    errs.push(0);
+    return Program {
+        imports: vec<str>(),
+        enums: vec<EnumDecl>(),
+        enum_variants: vec<str>(),
+        structs: vec<StructDecl>(),
+        struct_fields: vec<FieldDecl>(),
+        consts: vec<ConstDecl>(),
+        fns: vec<FnDecl>(),
+        fn_params: vec<ParamDecl>(),
+        nodes: vec<Node>(),
+        node_types: vec<str>(),
+        child_ids: vec<i32>(),
+        lit_field_names: vec<str>(),
+        lit_field_vals: vec<i32>(),
+        struct_map: map<str, i32>(),
+        enum_map: map<str, i32>(),
+        fn_map: map<str, i32>(),
+        const_map: map<str, i32>(),
+        errors: errs
+    };
+}
+
+fn prog_add_node(p: Program, n: Node) -> i32 {
+    let id = p.nodes.len;
+    p.nodes.push(n);
+    p.node_types.push("void");
+    return id;
+}
+
+fn make_node(kind: NodeKind, file: str, line: i32, col: i32) -> Node {
+    return Node {
+        kind: kind,
+        name: "",
+        text: "",
+        type_name: "",
+        op: "",
+        left: -1,
+        right: -1,
+        extra: -1,
+        flag: 0,
+        child_start: 0,
+        child_count: 0,
+        file: file,
+        line: line,
+        col: col
+    };
+}
+
+fn prog_error(p: Program, code: str, msg: str, file: str, line: i32, col: i32, help: str) {
+    p.errors[0] = p.errors[0] + 1;
+    let sb = sb_with_cap(256);
+    sb_push(sb, "error[");
+    sb_push(sb, code);
+    sb_push(sb, "]: ");
+    sb_push_line(sb, msg);
+    if str_len(file) > 0 {
+        sb_push(sb, "  --> ");
+        sb_push(sb, file);
+        sb_push(sb, ":");
+        sb_push_i32(sb, line);
+        sb_push(sb, ":");
+        sb_push_i32(sb, col);
+        sb_push_line(sb, "");
+    }
+    if str_len(help) > 0 {
+        sb_push(sb, "  help: ");
+        sb_push_line(sb, help);
+    }
+    eprint(sb_to_str(sb));
+    sb_free(sb);
+}
+
+fn prog_has_errors(p: Program) -> bool {
+    return p.errors[0] > 0;
+}

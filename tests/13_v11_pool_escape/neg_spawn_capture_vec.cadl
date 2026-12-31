@@ -1,0 +1,11 @@
+// EXPECT ERROR: capturing non-Send mutable vec<i32> inside spawn
+fn main() {
+    let v: vec<i32> = vec<i32>();
+    v.push(1);
+    let t = spawn {
+        v.push(2);
+        return v.len;
+    };
+    let n: i32 = t.join();
+    print(n);
+}

@@ -860,16 +860,75 @@ def _cadlc_self_cmd() -> List[str]:
     return [sys.executable, os.path.abspath(sys.argv[0])]
 
 
+_SHADER_EXTS = (".glsl", ".vert", ".frag", ".vs", ".fs")
+
+
+def _validate_glsl_330_fast(src: str, path: str) -> Optional[str]:
+    """Sub-millisecond GLSL 330+ pre-validation matching packages/cadl-gfx."""
+    if not src or not src.strip():
+        return "empty shader source"
+    ver_idx = src.find("#version")
+    if ver_idx < 0:
+        return "missing #version 330+ directive"
+    rest = src[ver_idx + 8:].lstrip(" \t")
+    num_s = ""
+    for ch in rest:
+        if ch.isdigit():
+            num_s += ch
+        else:
+            break
+    if not num_s or int(num_s) < 330:
+        return f"requires GLSL #version 330 or higher (found '{num_s or 'none'}')"
+    if "main" not in src:
+        return "missing main() entry point"
+    depth = 0
+    in_line = False
+    in_block = False
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_line:
+            if c == "\n":
+                in_line = False
+        elif in_block:
+            if c == "*" and nxt == "/":
+                in_block = False
+                i += 1
+        else:
+            if c == "/" and nxt == "/":
+                in_line = True
+                i += 1
+            elif c == "/" and nxt == "*":
+                in_block = True
+                i += 1
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth < 0:
+                    return "unmatched closing brace '}'"
+        i += 1
+    if in_block:
+        return "unterminated block comment"
+    if depth != 0:
+        return "unbalanced braces '{' / '}'"
+    return None
+
+
 def cmd_watch(args: List[str]):
     hot_mode = "--hot" in args
     run_tests = "--test" in args
     debug_flag = "--debug" in args
+    release_flag = "--release" in args
+    once_flag = "--once" in args
     host_file: Optional[str] = None
     hot_out: Optional[str] = None
     targets: List[str] = []
     ai = 0
     while ai < len(args):
-        if args[ai] in ("--hot", "--test", "--debug"):
+        if args[ai] in ("--hot", "--test", "--debug", "--release", "--once"):
             ai += 1
         elif args[ai] == "--host" and ai + 1 < len(args):
             host_file = args[ai + 1]
@@ -891,43 +950,137 @@ def cmd_watch(args: List[str]):
         abs_target = os.path.abspath(target)
         base_dir = os.path.dirname(abs_target) or "."
         stem = os.path.splitext(os.path.basename(abs_target))[0]
+        # Default to fast -O0 incremental debug builds in --hot mode for sub-100ms rebuilds
+        hot_debug = not release_flag
         if hot_out:
             lib_out = os.path.abspath(hot_out)
         else:
             lib_name = f"{stem}.dll" if os.name == "nt" else f"lib{stem}.so"
             lib_out = os.path.join(base_dir, lib_name)
 
-        def collect_hot_files() -> Dict[str, float]:
-            snap: Dict[str, float] = {}
+        def _stat_key(p: str) -> Tuple[int, int]:
+            st = os.stat(p)
+            return (st.st_mtime_ns, st.st_size)
+
+        def collect_hot_files() -> Tuple[Dict[str, Tuple[int, int]], Dict[str, Tuple[int, int]]]:
+            code_snap: Dict[str, Tuple[int, int]] = {}
+            shader_snap: Dict[str, Tuple[int, int]] = {}
             if os.path.isfile(abs_target):
-                snap[abs_target] = os.path.getmtime(abs_target)
+                code_snap[abs_target] = _stat_key(abs_target)
             for fn in os.listdir(base_dir):
+                p = os.path.join(base_dir, fn)
+                if not os.path.isfile(p):
+                    continue
                 if fn.endswith((".cadl", ".h", ".c")):
-                    p = os.path.join(base_dir, fn)
-                    if os.path.isfile(p) and (host_file is None or os.path.abspath(p) != os.path.abspath(host_file)):
-                        snap[p] = os.path.getmtime(p)
-            return snap
+                    if host_file is None or os.path.abspath(p) != os.path.abspath(host_file):
+                        code_snap[p] = _stat_key(p)
+                elif fn.endswith(_SHADER_EXTS):
+                    shader_snap[p] = _stat_key(p)
+            shaders_sub = os.path.join(base_dir, "shaders")
+            if os.path.isdir(shaders_sub):
+                for dp, _, fns in os.walk(shaders_sub):
+                    for fn in fns:
+                        if fn.endswith(_SHADER_EXTS):
+                            p = os.path.join(dp, fn)
+                            if os.path.isfile(p):
+                                shader_snap[p] = _stat_key(p)
+            return code_snap, shader_snap
 
         rev = [0]
+        shader_rev = [0]
+
         def rebuild_hot() -> bool:
             ts = time.strftime("%H:%M:%S")
             t0_h = time.perf_counter()
-            sub = _cadlc_self_cmd() + ["build", abs_target, "--shared", "-o", lib_out]
-            if debug_flag:
-                sub.append("--debug")
-            res = subprocess.run(sub, capture_output=True, text=True)
-            dt_ms = (time.perf_counter() - t0_h) * 1000.0
-            if res.returncode != 0:
-                print(f"\n[cadlc hot {ts}] Build error:\n{res.stderr}", file=sys.stderr)
+            source_map: Dict[str, List[str]] = {}
+            try:
+                enums, structs, externs, funcs, traits, impls, source_map = load_program(abs_target)
+                TypeChecker(enums, structs, externs, funcs, traits, impls).check_program(require_main=False)
+                codegen = CCodegen(enums, structs, externs, funcs, traits, impls, debug=hot_debug, shared=True)
+                c_code = codegen.generate()
+                uses_openmp = codegen.uses_openmp
+                fe_ms = (time.perf_counter() - t0_h) * 1000.0
+                staged_out = lib_out + ".hot.tmp"
+                _, cc_ms, cache_hit, shash, obj_reused, obj_total = compile_incremental_cached(
+                    codegen,
+                    c_code,
+                    stem,
+                    out_bin=staged_out,
+                    use_openmp=uses_openmp,
+                    debug=hot_debug,
+                    use_cache=True,
+                    entry_path=abs_target,
+                    shared=True,
+                )
+                prev_mt = os.path.getmtime(lib_out) if os.path.isfile(lib_out) else 0.0
+                for _attempt in range(15):
+                    try:
+                        os.replace(staged_out, lib_out)
+                        break
+                    except OSError:
+                        if _attempt == 14:
+                            raise
+                        time.sleep(0.02)
+                new_mt = max(time.time(), prev_mt + 2.0)
+                os.utime(lib_out, (new_mt, new_mt))
+            except CadlError as err:
+                print(f"\n[cadlc hot {ts}] Build error:\n{format_error(err, source_map)}", file=sys.stderr, flush=True)
                 return False
+            except SystemExit:
+                print(f"\n[cadlc hot {ts}] Native compiler error (previous working DLL preserved).", file=sys.stderr, flush=True)
+                return False
+            except Exception as exc:
+                print(f"\n[cadlc hot {ts}] Hot-build failed: {exc}", file=sys.stderr, flush=True)
+                return False
+            dt_ms = (time.perf_counter() - t0_h) * 1000.0
             rev[0] += 1
-            print(f"[cadlc hot {ts}] Hot-built {os.path.basename(lib_out)} (v{rev[0]}) in {dt_ms:.1f} ms", flush=True)
+            mode_note = "cache hit" if cache_hit else f"cc {cc_ms:.1f} ms, obj {obj_reused}/{obj_total}"
+            print(
+                f"[cadlc hot {ts}] Hot-built {os.path.basename(lib_out)} (v{rev[0]}) in {dt_ms:.1f} ms "
+                f"(frontend {fe_ms:.1f} ms, {mode_note})",
+                flush=True,
+            )
             return True
 
-        print(f"[cadlc hot] Watching {target} -> {os.path.basename(lib_out)} (Ctrl+C to stop)...", flush=True)
-        prev = collect_hot_files()
+        def handle_shader_changes(changed_paths: List[str]) -> None:
+            ts = time.strftime("%H:%M:%S")
+            for sp in sorted(changed_paths):
+                t0_s = time.perf_counter()
+                rel = os.path.relpath(sp, base_dir)
+                try:
+                    with open(sp, "r", encoding="utf-8", errors="replace") as sf:
+                        src = sf.read()
+                except OSError as exc:
+                    print(f"[cadlc hot {ts}] Shader read error in {rel}: {exc}", file=sys.stderr, flush=True)
+                    continue
+                err = _validate_glsl_330_fast(src, sp)
+                dt_ms = (time.perf_counter() - t0_s) * 1000.0
+                if err:
+                    print(
+                        f"[cadlc hot {ts}] Shader error in {rel}: {err} ({dt_ms:.2f} ms) — safe fallback active",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                else:
+                    shader_rev[0] += 1
+                    print(
+                        f"[cadlc hot {ts}] Shader ready: {rel} (s{shader_rev[0]}) validated in {dt_ms:.2f} ms",
+                        flush=True,
+                    )
+
+        prev_code, prev_shaders = collect_hot_files()
+        sh_note = f" + {len(prev_shaders)} shader(s)" if prev_shaders else ""
+        print(
+            f"[cadlc hot] Watching {target}{sh_note} -> {os.path.basename(lib_out)} "
+            f"(in-process {'debug' if hot_debug else 'release'}, 50ms poll; Ctrl+C to stop)...",
+            flush=True,
+        )
+        if prev_shaders:
+            handle_shader_changes(list(prev_shaders.keys()))
         if not rebuild_hot():
             sys.exit(1)
+        if once_flag:
+            return
 
         host_proc = None
         if host_file:
@@ -939,13 +1092,18 @@ def cmd_watch(args: List[str]):
 
         try:
             while True:
-                time.sleep(0.25)
+                time.sleep(0.05)
                 if host_proc is not None and host_proc.poll() is not None:
                     print(f"[cadlc hot] Host exited (code {host_proc.returncode}).")
                     break
-                cur = collect_hot_files()
-                if cur != prev:
-                    prev = cur
+                cur_code, cur_shaders = collect_hot_files()
+                if cur_shaders != prev_shaders:
+                    changed_sh = [p for p, k in cur_shaders.items() if prev_shaders.get(p) != k]
+                    prev_shaders = cur_shaders
+                    if changed_sh:
+                        handle_shader_changes(changed_sh)
+                if cur_code != prev_code:
+                    prev_code = cur_code
                     rebuild_hot()
         except KeyboardInterrupt:
             print("\n[cadlc hot] Stopped.")
@@ -990,6 +1148,8 @@ def cmd_watch(args: List[str]):
     print(f"[cadlc watch] Watching {target} (Ctrl+C to stop)...")
     prev = collect_files()
     trigger()
+    if once_flag:
+        return
     try:
         while True:
             time.sleep(0.35)
@@ -999,7 +1159,6 @@ def cmd_watch(args: List[str]):
                 trigger()
     except KeyboardInterrupt:
         print("\n[cadlc watch] Stopped.")
-
 
 def main():
     valid_cmds = ("init", "new", "add", "remove", "install", "run", "build", "bench", "clean", "check", "test", "fmt", "doc", "watch", "doctor", "lsp", "emit")

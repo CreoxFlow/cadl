@@ -1,0 +1,102 @@
+// Phase 2B Live Struct-Safe Schema-Versioned Hot-Reload Host Test
+
+fn wait_for_reload(lib: ptr) -> bool {
+    let mut tries: i32 = 0;
+    while tries < 300 {
+        if hot_reload(lib) {
+            return true;
+        }
+        sleep_ms(20);
+        tries = tries + 1;
+    }
+    return false;
+}
+
+fn main() {
+    // --- Part A: Direct hot_state_migrate schema evolution API ---
+    let s0 = hot_state_alloc(4);
+    let m1 = hot_state_migrate(s0, 1, "hp:i32=100,speed:f32=4.5,tag:str=init,alive:bool=true");
+    assert(m1 == 1, "initial migration should run");
+    assert(hot_state_version(s0) == 1, "version == 1");
+    assert(hot_state_migrations(s0) == 1, "migrations == 1");
+    assert(hot_state_field_count(s0) == 4, "4 fields in schema v1");
+    assert(hot_state_get_field_i32(s0, "hp") == 100, "default hp == 100");
+    assert(hot_state_get_field_str(s0, "tag") == "init", "default tag == init");
+
+    // Mutate runtime values
+    hot_state_set_field_i32(s0, "hp", 77);
+    hot_state_set_field_str(s0, "tag", "updated");
+
+    // No-op migration on identical schema
+    let m1_noop = hot_state_migrate(s0, 1, "hp:i32=100,speed:f32=4.5,tag:str=init,alive:bool=true");
+    assert(m1_noop == 0, "identical schema must be O(1) no-op");
+    assert(hot_state_migrations(s0) == 1, "migrations unchanged on no-op");
+
+    // Evolve schema v1 -> v2: reorder, widen hp i32->f32, drop alive, add armor:i32=25
+    let m2 = hot_state_migrate(s0, 2, "tag:str=x,hp:f32=0.0,armor:i32=25,speed:f64=1.0");
+    assert(m2 == 1, "v1->v2 migration must execute");
+    assert(hot_state_version(s0) == 2, "version == 2");
+    assert(hot_state_migrations(s0) == 2, "migrations == 2");
+    assert(hot_state_get_field_f32(s0, "hp") > 76.9 && hot_state_get_field_f32(s0, "hp") < 77.1, "hp preserved & widened i32->f32");
+    assert(hot_state_get_field_i32(s0, "armor") == 25, "new field armor initialized to default 25");
+    assert(hot_state_get_field_str(s0, "tag") == "updated", "tag string preserved across reorder");
+    assert(!hot_state_has(s0, "alive"), "dropped field alive must be removed");
+    hot_state_free(s0);
+
+    // --- Part B: Live DLL/SO v1 -> v2 -> v3 struct-safe hot-reload ---
+    let mut lib_path = "./libhot_struct.so";
+    if file_exists("hot_struct.dll") {
+        lib_path = "hot_struct.dll";
+    }
+    let lib = hot_open(lib_path);
+    assert(hot_version(lib) >= 1, "hot_open must load v1 shared library");
+
+    let st = hot_state_alloc(4);
+
+    // Run 2 ticks on v1:
+    // Start: hp=100, px=1.5, py=9.0, score=0, active=true, name="hero"
+    // Tick 1: hp=95, px=4.0, score=10
+    // Tick 2: hp=90, px=6.5, score=30
+    let r1 = hot_call_state(lib, "hot_tick", st, 1.0);
+    let r2 = hot_call_state(lib, "hot_tick", st, 2.0);
+    assert(r1 == 10 && r2 == 30, "v1 ticks must produce score 10 then 30");
+    assert(hot_state_version(st) == 1, "live state at schema v1");
+    assert(hot_state_has(st, "py"), "v1 has field py");
+
+    // Signal test harness to hot-swap v1 -> v2
+    file_write(".hot_ready_v1", "ready");
+    assert(wait_for_reload(lib), "timed out waiting for v1->v2 hot reload");
+
+    // Run 1 tick on v2:
+    // Migrated from v1: hp=90.0 (i32->f32), px=6.5, score=30, active=true, name="hero"; py dropped; shield=50.0, phase="boss"
+    // After v2 tick(step=1): hp=102.5, shield=55.0, px=7.5, score=130
+    let r3 = hot_call_state(lib, "hot_tick", st, 1.0);
+    assert(r3 == 130, "v2 tick must preserve v1 score (30) + 100 = 130");
+    assert(hot_state_version(st) == 2, "live state migrated to schema v2");
+    assert(!hot_state_has(st, "py"), "v2 must drop removed field py");
+    assert(hot_state_get_field_f32(st, "hp") > 102.4 && hot_state_get_field_f32(st, "hp") < 102.6, "v2 hp == 102.5");
+    assert(hot_state_get_field_f32(st, "shield") > 54.9 && hot_state_get_field_f32(st, "shield") < 55.1, "v2 shield == 55.0");
+    assert(hot_state_get_field_str(st, "name") == "hero", "v2 preserved name == hero");
+    assert(hot_state_get_field_str(st, "phase") == "boss", "v2 seeded phase == boss");
+    assert(hot_state_get_field_bool(st, "active"), "v2 preserved active == true");
+
+    // Signal test harness to hot-swap v2 -> v3
+    file_write(".hot_ready_v2", "ready");
+    assert(wait_for_reload(lib), "timed out waiting for v2->v3 hot reload");
+
+    // Run 1 tick on v3:
+    // Migrated from v2: score=130 (i32->i64), hp=102.5, shield=55.0, name="hero", phase="boss"; px dropped; combo=3, invuln=true
+    // After v3 tick(step=4): combo=7, score=1130
+    let r4 = hot_call_state(lib, "hot_tick", st, 4.0);
+    assert(r4 == 7, "v3 tick must seed combo=3 + 4 = 7");
+    assert(hot_state_version(st) == 3, "live state migrated to schema v3");
+    assert(hot_state_migrations(st) == 3, "exact 3 schema migrations across v1->v2->v3");
+    assert(!hot_state_has(st, "px"), "v3 must drop removed field px");
+    assert(hot_state_get_field_i64(st, "score") == 1130, "v3 widened score preserved (130 + 1000 = 1130)");
+    assert(hot_state_get_field_bool(st, "invuln"), "v3 seeded invuln == true");
+    assert(hot_state_get_field_str(st, "name") == "hero", "v3 preserved name == hero across 3 schemas");
+
+    hot_close(lib);
+    hot_state_free(st);
+    println("STRUCT_MIGRATION_HOTRELOAD_PASSED (v1->v2->v3 zero-crash, 3 migrations)");
+}

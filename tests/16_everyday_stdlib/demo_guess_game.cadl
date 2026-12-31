@@ -1,0 +1,29 @@
+// Everyday CADL Demo: Guess the Number!
+// Run with: python bin\cadlc.py run tests\16_everyday_stdlib\demo_guess_game.cadl
+
+fn main() {
+    let name = input("What's your name? ");
+    println(f"Welcome, {name}! I'm thinking of a number from 1 to 100.");
+
+    let mut playing = true;
+    while playing {
+        let secret = rand(1, 100);
+        let mut tries = 0;
+        let mut won = false;
+
+        while !won {
+            let guess = read_int("Your guess: ");
+            tries = tries + 1;
+            if guess < secret {
+                println("Too low!");
+            } else if guess > secret {
+                println("Too high!");
+            } else {
+                println(f"Nice! You got {secret} in {tries} tries!");
+                won = true;
+            }
+        }
+        playing = read_bool("Play again? (y/n): ");
+    }
+    println("Thanks for playing!");
+}

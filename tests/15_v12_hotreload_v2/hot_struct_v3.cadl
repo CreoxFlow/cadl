@@ -1,0 +1,28 @@
+// Phase 2B Live Hot-Reload Module v3 — score widened i32->i64, combo & invuln added, px removed
+
+struct GameState {
+    combo: i32,
+    invuln: bool,
+    score: i64,
+    hp: f32,
+    shield: f32,
+    name: str,
+    phase: str
+}
+
+pub fn hot_tick(state: ptr, dt: f32) -> i32 {
+    let mut g = GameState {
+        combo: 3,
+        invuln: true,
+        score: 0,
+        hp: 0.0,
+        shield: 0.0,
+        name: "none",
+        phase: "none"
+    };
+    hot_state_sync_in(state, 3, g);
+    g.combo = g.combo + to_i32(dt);
+    g.score = g.score + 1000;
+    hot_state_sync_out(state, g);
+    return g.combo;
+}

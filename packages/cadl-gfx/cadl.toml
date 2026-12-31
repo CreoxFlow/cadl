@@ -1,0 +1,5 @@
+[package]
+name = "cadl-gfx"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "CADL v12 OpenGL 3.3 Core 3D renderer (VAO/VBO/EBO, GLSL 330+, hardware instancing, PBR + shadow mapping, sky dome)"

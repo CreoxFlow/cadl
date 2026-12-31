@@ -26,7 +26,7 @@ from .loader import (
     _split_tuple_types,
     lower_impls,
 )
-from .runtime_c import C_RUNTIME_HEADER
+from .runtime_c import C_RUNTIME_HEADER, C_LEGACY_3D_RUNTIME
 
 TYPE_MAP = {
     "i32": "int32_t",
@@ -109,8 +109,10 @@ class CCodegen:
             self.lines.append(f'#line {line} "{fn_esc}"')
 
     def _is_heap_container(self, cadl_type: str) -> bool:
-        return (cadl_type.startswith("vec<") and cadl_type.endswith(">")) or (
-            cadl_type.startswith("map<") and cadl_type.endswith(">")
+        return (
+            (cadl_type.startswith("vec<") and cadl_type.endswith(">"))
+            or (cadl_type.startswith("map<") and cadl_type.endswith(">"))
+            or (cadl_type.startswith("pool<") and cadl_type.endswith(">"))
         )
 
     def _free_fn_for(self, cadl_type: str) -> str:
@@ -121,6 +123,8 @@ class CCodegen:
         if cadl_type.startswith("map<") and cadl_type.endswith(">"):
             kt, vt = cadl_type[4:-1].split(",", 1)
             return f"{self.map_mangle(kt, vt)}_free"
+        if cadl_type.startswith("pool<") and cadl_type.endswith(">"):
+            return f"{cadl_type[5:-1]}_pool_free"
         return ""
 
     def _register_owned(self, name: str, cadl_type: str):
@@ -334,10 +338,14 @@ class CCodegen:
             ot = self.infer_type(expr.obj)
             if ot.startswith("pool<") and ot.endswith(">"):
                 sname = ot[5:-1]
-                if expr.method == "spawn":
+                if expr.method in ("spawn", "insert"):
                     return f"handle<{sname}>"
-                if expr.method == "alive":
+                if expr.method in ("get", "remove"):
+                    return f"Option<{sname}>"
+                if expr.method in ("alive", "set"):
                     return "bool"
+                if expr.method in ("len", "cap"):
+                    return "i32"
                 return "void"
             if ot.startswith("chan<") and ot.endswith(">"):
                 et = ot[5:-1]
@@ -357,15 +365,21 @@ class CCodegen:
                 return "void"
             if ot.startswith("vec<") and ot.endswith(">"):
                 et = ot[4:-1]
-                if expr.method == "pop":
+                if expr.method in ("pop", "first", "last", "remove", "swap_remove"):
                     return et
+                if expr.method == "is_empty":
+                    return "bool"
                 return "void"
             if ot.startswith("map<") and ot.endswith(">"):
-                _, vt = ot[4:-1].split(",", 1)
-                if expr.method == "get":
+                kt, vt = ot[4:-1].split(",", 1)
+                if expr.method in ("get", "get_or"):
                     return vt
-                if expr.method in ("has", "del"):
+                if expr.method in ("has", "del", "is_empty"):
                     return "bool"
+                if expr.method == "keys":
+                    return f"vec<{kt}>"
+                if expr.method == "values":
+                    return f"vec<{vt}>"
                 return "void"
             if ot.startswith("Option<") and ot.endswith(">"):
                 if expr.method in ("is_some", "is_none"): return "bool"
@@ -409,6 +423,8 @@ class CCodegen:
             t = self.infer_type(expr.expr)
             if expr.op == "-" and (t, "neg") in self.methods:
                 return self.methods[(t, "neg")].ret_type
+            if expr.op == "&":
+                return "ptr"
             return "bool" if expr.op == "!" else t
         if isinstance(expr, BinOp):
             if hasattr(expr, "_op_ret") and expr._op_ret:
@@ -425,6 +441,10 @@ class CCodegen:
                 return "f32"
             return lt
         if isinstance(expr, CallExpr):
+            if expr.callee == "hot_state_sync_in":
+                return "i32"
+            if expr.callee == "hot_state_sync_out":
+                return "void"
             if expr.callee == "Some":
                 if self.expected_type and self.expected_type.startswith("Option<"):
                     return self.expected_type
@@ -434,6 +454,32 @@ class CCodegen:
                     return self.expected_type
                 return self.current_fn_ret
             if expr.callee == "thread_spawn":
+                return "i32"
+            if expr.callee in ("input", "read_line"):
+                return "str"
+            if expr.callee == "read_int":
+                return "i32"
+            if expr.callee == "read_i64":
+                return "i64"
+            if expr.callee in ("read_float", "read_f32"):
+                return "f32"
+            if expr.callee == "read_f64":
+                return "f64"
+            if expr.callee == "read_bool":
+                return "bool"
+            if expr.callee == "pause":
+                return "void"
+            if expr.callee in ("to_str", "to_i32", "to_i64", "to_f32", "to_f64", "to_bool"):
+                return expr.callee[3:]
+            if expr.callee == "abs" and expr.args:
+                return self.infer_type(expr.args[0])
+            if expr.callee in ("min", "max") and len(expr.args) == 2:
+                t1, t2 = self.infer_type(expr.args[0]), self.infer_type(expr.args[1])
+                if "f64" in (t1, t2): return "f64"
+                if "f32" in (t1, t2): return "f32"
+                if "i64" in (t1, t2): return "i64"
+                return "i32"
+            if expr.callee == "len":
                 return "i32"
             if expr.callee in BUILTIN_SIGS:
                 return BUILTIN_SIGS[expr.callee][1]
@@ -490,6 +536,8 @@ class CCodegen:
             self.lines.append("#define CADL_DEBUG 1")
         self.lines.append(C_RUNTIME_HEADER)
         _hdr_start_idx = len(self.lines)
+        if self._uses_legacy_3d():
+            self.lines.append(C_LEGACY_3D_RUNTIME)
         if self.shared:
             self.emit("#ifdef _WIN32")
             self.emit("#define CADL_EXPORT __declspec(dllexport)")
@@ -689,7 +737,8 @@ class CCodegen:
         if _fwd_vecs or _fwd_maps or _fwd_vals or _early_fns or _early_arrs:
             self.emit()
 
-        # Emit structs & SoA twins
+        # Emit structs, SoA twins & Phase 2B struct-safe hot_state sync helpers
+        _hot_prim = {"i32", "i64", "f32", "f64", "bool", "str"}
         for s in self.structs.values():
             if not getattr(s, "is_c_import", False):
                 self.emit(f"struct {s.name} {{")
@@ -698,6 +747,28 @@ class CCodegen:
                     self.emit(f"{self.c_type(ftype)} {fname};")
                 self.indent -= 1
                 self.emit("};")
+                hot_fields = [(fn, ft) for fn, ft in s.fields if ft in _hot_prim]
+                if hot_fields:
+                    schema_str = ",".join(f"{fn}:{ft}" for fn, ft in hot_fields)
+                    self.emit(f"static inline int32_t _cadl_hot_sync_in_{s.name}(void *st, int32_t ver, {s.name} *s) {{")
+                    self.indent += 1
+                    self.emit("if (!st || !s) return 0;")
+                    for idx_hf, (fn, _) in enumerate(hot_fields):
+                        self.emit(f'bool _ex_{idx_hf} = hot_state_has(st, "{fn}");')
+                    self.emit(f'int32_t _mig = hot_state_migrate(st, ver, "{schema_str}");')
+                    for idx_hf, (fn, ft) in enumerate(hot_fields):
+                        self.emit(f'if (_ex_{idx_hf}) s->{fn} = hot_state_get_field_{ft}(st, "{fn}");')
+                        self.emit(f'else hot_state_set_field_{ft}(st, "{fn}", s->{fn});')
+                    self.emit("return _mig;")
+                    self.indent -= 1
+                    self.emit("}")
+                    self.emit(f"static inline void _cadl_hot_sync_out_{s.name}(void *st, const {s.name} *s) {{")
+                    self.indent += 1
+                    self.emit("if (!st || !s) return;")
+                    for fn, ft in hot_fields:
+                        self.emit(f'hot_state_set_field_{ft}(st, "{fn}", s->{fn});')
+                    self.indent -= 1
+                    self.emit("}")
                 self.emit()
 
             self.emit("typedef struct {")
@@ -722,61 +793,12 @@ class CCodegen:
             self.emit("}")
             self.emit()
 
-            # Safe Generational Entity Pool for struct (8-byte pointer handle to arena-backed pool)
-            sn = s.name
-            self.emit(f"typedef struct {{ int32_t cap; int32_t count; {sn} *data; uint32_t *gen; uint8_t *alive; }} {sn}_POOL_Data;")
-            self.emit(f"typedef {sn}_POOL_Data *{sn}_POOL;")
-            self.emit(f"static inline {sn}_POOL {sn}_pool_create(CadlArena *a, int32_t cap) {{")
-            self.indent += 1
-            self.emit(f"{sn}_POOL p = ({sn}_POOL)cadl_arena_alloc(a, sizeof({sn}_POOL_Data));")
-            self.emit("p->cap = cap;")
-            self.emit("p->count = 0;")
-            self.emit(f"p->data = ({sn} *)cadl_arena_alloc(a, (size_t)cap * sizeof({sn}));")
-            self.emit("p->gen = (uint32_t *)cadl_arena_alloc(a, (size_t)cap * sizeof(uint32_t));")
-            self.emit("p->alive = (uint8_t *)cadl_arena_alloc(a, (size_t)cap * sizeof(uint8_t));")
-            self.emit(f"memset(p->data, 0, (size_t)cap * sizeof({sn}));")
-            self.emit("memset(p->alive, 0, (size_t)cap);")
-            self.emit("for (int32_t i = 0; i < cap; i++) p->gen[i] = 1u;")
-            self.emit("return p;")
-            self.indent -= 1
-            self.emit("}")
-            self.emit(f"static inline CadlHandle {sn}_pool_spawn({sn}_POOL p) {{")
-            self.indent += 1
-            self.emit("for (int32_t i = 0; i < p->cap; i++) {")
-            self.indent += 1
-            self.emit("if (!p->alive[i]) {")
-            self.indent += 1
-            self.emit(f"p->alive[i] = 1; p->count++; memset(&p->data[i], 0, sizeof({sn}));")
-            self.emit("CadlHandle h = { i, p->gen[i] }; return h;")
-            self.indent -= 1
-            self.emit("}")
-            self.indent -= 1
-            self.emit("}")
-            self.emit("CadlHandle invalid = { -1, 0u }; return invalid;")
-            self.indent -= 1
-            self.emit("}")
-            self.emit(f"static inline bool {sn}_pool_alive({sn}_POOL p, CadlHandle h) {{")
-            self.indent += 1
-            self.emit("return p != NULL && h.idx >= 0 && h.idx < p->cap && p->alive[h.idx] && p->gen[h.idx] == h.gen;")
-            self.indent -= 1
-            self.emit("}")
-            self.emit(f"static inline void {sn}_pool_despawn({sn}_POOL p, CadlHandle h) {{")
-            self.indent += 1
-            self.emit(f"if ({sn}_pool_alive(p, h)) {{ p->alive[h.idx] = 0; p->gen[h.idx]++; p->count--; }}")
-            self.indent -= 1
-            self.emit("}")
-            self.emit(f"static inline {sn} *{sn}_pool_at({sn}_POOL p, CadlHandle h) {{")
-            self.indent += 1
-            self.emit(f"if (!{sn}_pool_alive(p, h)) {{")
-            self.indent += 1
-            self.emit(f'fprintf(stderr, "CADL Safety Panic: Use-after-free on handle<{sn}> (slot %d, handle gen %u != live gen %u)!\\n", h.idx, h.gen, (p != NULL && h.idx >= 0 && h.idx < p->cap) ? p->gen[h.idx] : 0u);')
-            self.emit("_CADL_PANIC_EXIT();")
-            self.indent -= 1
-            self.emit("}")
-            self.emit("return &p->data[h.idx];")
-            self.indent -= 1
-            self.emit("}")
-            self.emit()
+            # Safe O(1) Free-List Generational Entity Pool (supports both arena-backed and auto-growing heap-backed)
+            self._emit_pool_helpers(s.name, s.name)
+
+        # Emit primitive generational Pool<T> helpers
+        for _ptag, _pct in (("i32", "int32_t"), ("i64", "int64_t"), ("f32", "float"), ("f64", "double"), ("bool", "bool"), ("str", "const char *")):
+            self._emit_pool_helpers(_ptag, _pct)
 
         # Emit tagged-union enums (after structs so payloads can hold structs)
         for e in self.enums.values():
@@ -915,6 +937,11 @@ class CCodegen:
             _walk_node(fn.body)
 
         # Forward-declare any vec/map pointer typedefs not yet declared so tuples/Options/Results can hold them
+        for kt, vt in map_pairs:
+            if kt != "str" and kt not in vec_elems:
+                vec_elems.append(kt)
+            if vt != "str" and vt not in vec_elems:
+                vec_elems.append(vt)
         for et in vec_elems:
             if et not in _fwd_vecs:
                 vn = self.vec_mangle(et)
@@ -1040,6 +1067,14 @@ class CCodegen:
             self.emit("return &v->data[i];")
             self.indent -= 1
             self.emit("}")
+            self.emit(f"static inline bool {vn}_is_empty({vn} v) {{ return !v || v->len == 0; }}")
+            self.emit(f"static inline {ct} {vn}_first({vn} v) {{ return *{vn}_at(v, 0); }}")
+            self.emit(f"static inline {ct} {vn}_last({vn} v) {{ return *{vn}_at(v, v ? v->len - 1 : 0); }}")
+            self.emit(f"static inline void {vn}_reserve({vn} v, int32_t n) {{ if (!v || n <= v->cap) return; v->cap = n; v->data = ({ct} *)realloc(v->data, (size_t)v->cap * sizeof({ct})); }}")
+            self.emit(f"static inline void {vn}_extend({vn} v, {vn} o) {{ if (!v || !o || o->len <= 0) return; if (v->len + o->len > v->cap) {{ int32_t nc = v->cap > 0 ? v->cap : 8; while (nc < v->len + o->len) nc *= 2; {vn}_reserve(v, nc); }} memcpy(v->data + v->len, o->data, (size_t)o->len * sizeof({ct})); v->len += o->len; }}")
+            self.emit(f"static inline void {vn}_reverse({vn} v) {{ if (!v || v->len <= 1) return; for (int32_t i = 0, j = v->len - 1; i < j; i++, j--) {{ {ct} t = v->data[i]; v->data[i] = v->data[j]; v->data[j] = t; }} }}")
+            self.emit(f"static inline {ct} {vn}_remove({vn} v, int32_t i) {{ {ct} val = *{vn}_at(v, i); if (i < v->len - 1) memmove(&v->data[i], &v->data[i + 1], (size_t)(v->len - 1 - i) * sizeof({ct})); v->len--; return val; }}")
+            self.emit(f"static inline {ct} {vn}_swap_remove({vn} v, int32_t i) {{ {ct} val = *{vn}_at(v, i); v->data[i] = v->data[--v->len]; return val; }}")
             if self.debug:
                 self.emit(f"static inline {ct} *{vn}_at_dbg({vn} v, int32_t i, const char *f, int line) {{")
                 self.indent += 1
@@ -1049,12 +1084,17 @@ class CCodegen:
                 self.emit("}")
             self.emit()
 
-        # Emit open-addressing FNV-1a hash maps Map_str_<V>
+        # Emit open-addressing hash maps Map_<K>_<V> (str and integer keys)
         for kt, vt in map_pairs:
             mn = self.map_mangle(kt, vt)
             ct = self.c_type(vt)
-            self.emit(f"// Hash map map<{kt}, {vt}> (FNV-1a open addressing, auto-resizing)")
-            self.emit(f"struct {mn}_Data {{ int32_t len; int32_t cap; uint8_t *state; char **keys; {ct} *vals; }};")
+            is_str_key = (kt == "str")
+            k_field_t = "char *" if is_str_key else self.c_type(kt)
+            k_param_t = "const char *" if is_str_key else self.c_type(kt)
+            k_vec = "Vec_str" if is_str_key else self.vec_mangle(kt)
+            v_vec = "Vec_str" if vt == "str" else self.vec_mangle(vt)
+            self.emit(f"// Hash map map<{kt}, {vt}> (open addressing, auto-resizing)")
+            self.emit(f"struct {mn}_Data {{ int32_t len; int32_t cap; uint8_t *state; {k_field_t} *keys; {ct} *vals; }};")
             if (kt, vt) not in _fwd_maps:
                 self.emit(f"typedef struct {mn}_Data {mn}_Data;")
                 self.emit(f"typedef {mn}_Data *{mn};")
@@ -1063,7 +1103,7 @@ class CCodegen:
             self.emit(f"{mn} m = ({mn})malloc(sizeof({mn}_Data));")
             self.emit("m->len = 0; m->cap = 16;")
             self.emit("m->state = (uint8_t *)calloc((size_t)m->cap, 1);")
-            self.emit("m->keys = (char **)calloc((size_t)m->cap, sizeof(char *));")
+            self.emit(f"m->keys = ({k_field_t} *)calloc((size_t)m->cap, sizeof({k_field_t}));")
             self.emit(f"m->vals = ({ct} *)calloc((size_t)m->cap, sizeof({ct}));")
             if self.debug:
                 self.emit("cadl_dbg_track_alloc();")
@@ -1073,14 +1113,17 @@ class CCodegen:
             self.emit(f"static inline void {mn}_rehash({mn} m, int32_t new_cap) {{")
             self.indent += 1
             self.emit("uint8_t *ns = (uint8_t *)calloc((size_t)new_cap, 1);")
-            self.emit("char **nk = (char **)calloc((size_t)new_cap, sizeof(char *));")
+            self.emit(f"{k_field_t} *nk = ({k_field_t} *)calloc((size_t)new_cap, sizeof({k_field_t}));")
             self.emit(f"{ct} *nv = ({ct} *)calloc((size_t)new_cap, sizeof({ct}));")
             self.emit("uint32_t mask = (uint32_t)(new_cap - 1);")
             self.emit("for (int32_t i = 0; i < m->cap; i++) {")
             self.indent += 1
             self.emit("if (m->state[i] == 1) {")
             self.indent += 1
-            self.emit("uint32_t idx = _cadl_hash_str(m->keys[i]) & mask;")
+            if is_str_key:
+                self.emit("uint32_t idx = _cadl_hash_str(m->keys[i]) & mask;")
+            else:
+                self.emit("uint32_t idx = _cadl_hash_u64((uint64_t)m->keys[i]) & mask;")
             self.emit("while (ns[idx] == 1) idx = (idx + 1u) & mask;")
             self.emit("ns[idx] = 1; nk[idx] = m->keys[i]; nv[idx] = m->vals[i];")
             self.indent -= 1
@@ -1091,25 +1134,35 @@ class CCodegen:
             self.emit("m->state = ns; m->keys = nk; m->vals = nv; m->cap = new_cap;")
             self.indent -= 1
             self.emit("}")
-            self.emit(f"static inline void {mn}_set({mn} m, const char *key, {ct} val) {{")
+            self.emit(f"static inline void {mn}_set({mn} m, {k_param_t} key, {ct} val) {{")
             self.indent += 1
-            self.emit('if (!key) key = "";')
+            if is_str_key:
+                self.emit('if (!key) key = "";')
             self.emit(f"if ((m->len + 1) * 10 >= m->cap * 7) {mn}_rehash(m, m->cap * 2);")
             self.emit("uint32_t mask = (uint32_t)(m->cap - 1);")
-            self.emit("uint32_t idx = _cadl_hash_str(key) & mask;")
+            if is_str_key:
+                self.emit("uint32_t idx = _cadl_hash_str(key) & mask;")
+            else:
+                self.emit("uint32_t idx = _cadl_hash_u64((uint64_t)key) & mask;")
             self.emit("int32_t first_tomb = -1;")
             self.emit("for (;;) {")
             self.indent += 1
             self.emit("if (m->state[idx] == 0) {")
             self.indent += 1
             self.emit("int32_t dst = (first_tomb >= 0) ? first_tomb : (int32_t)idx;")
-            self.emit("m->state[dst] = 1; m->keys[dst] = _cadl_strdup(key); m->vals[dst] = val; m->len++; return;")
+            if is_str_key:
+                self.emit("m->state[dst] = 1; m->keys[dst] = _cadl_strdup(key); m->vals[dst] = val; m->len++; return;")
+            else:
+                self.emit("m->state[dst] = 1; m->keys[dst] = key; m->vals[dst] = val; m->len++; return;")
             self.indent -= 1
             self.emit("} else if (m->state[idx] == 2) {")
             self.indent += 1
             self.emit("if (first_tomb < 0) first_tomb = (int32_t)idx;")
             self.indent -= 1
-            self.emit("} else if (strcmp(m->keys[idx], key) == 0) {")
+            if is_str_key:
+                self.emit("} else if (strcmp(m->keys[idx], key) == 0) {")
+            else:
+                self.emit("} else if (m->keys[idx] == key) {")
             self.indent += 1
             self.emit("m->vals[idx] = val; return;")
             self.indent -= 1
@@ -1119,40 +1172,87 @@ class CCodegen:
             self.emit("}")
             self.indent -= 1
             self.emit("}")
-            self.emit(f"static inline int32_t {mn}_find({mn} m, const char *key) {{")
+            self.emit(f"static inline int32_t {mn}_find({mn} m, {k_param_t} key) {{")
             self.indent += 1
-            self.emit("if (!m || !key) return -1;")
+            if is_str_key:
+                self.emit("if (!m || !key) return -1;")
+            else:
+                self.emit("if (!m) return -1;")
             self.emit("uint32_t mask = (uint32_t)(m->cap - 1);")
-            self.emit("uint32_t idx = _cadl_hash_str(key) & mask;")
+            if is_str_key:
+                self.emit("uint32_t idx = _cadl_hash_str(key) & mask;")
+            else:
+                self.emit("uint32_t idx = _cadl_hash_u64((uint64_t)key) & mask;")
             self.emit("for (int32_t probe = 0; probe < m->cap; probe++) {")
             self.indent += 1
             self.emit("if (m->state[idx] == 0) return -1;")
-            self.emit("if (m->state[idx] == 1 && strcmp(m->keys[idx], key) == 0) return (int32_t)idx;")
+            if is_str_key:
+                self.emit("if (m->state[idx] == 1 && strcmp(m->keys[idx], key) == 0) return (int32_t)idx;")
+            else:
+                self.emit("if (m->state[idx] == 1 && m->keys[idx] == key) return (int32_t)idx;")
             self.emit("idx = (idx + 1u) & mask;")
             self.indent -= 1
             self.emit("}")
             self.emit("return -1;")
             self.indent -= 1
             self.emit("}")
-            self.emit(f"static inline bool {mn}_has({mn} m, const char *key) {{ return {mn}_find(m, key) >= 0; }}")
-            self.emit(f"static inline {ct} *{mn}_at({mn} m, const char *key) {{")
+            self.emit(f"static inline bool {mn}_has({mn} m, {k_param_t} key) {{ return {mn}_find(m, key) >= 0; }}")
+            self.emit(f"static inline bool {mn}_is_empty({mn} m) {{ return !m || m->len == 0; }}")
+            self.emit(f"static inline {ct} *{mn}_at({mn} m, {k_param_t} key) {{")
             self.indent += 1
             self.emit(f"int32_t idx = {mn}_find(m, key);")
-            self.emit(f'if (idx < 0) {{ fprintf(stderr, "CADL Safety Panic: Key [%s] not found in map<{kt}, {vt}>!\\n", key ? key : ""); _CADL_PANIC_EXIT(); }}')
+            if is_str_key:
+                self.emit(f'if (idx < 0) {{ fprintf(stderr, "CADL Safety Panic: Key [%s] not found in map<{kt}, {vt}>!\\n", key ? key : ""); _CADL_PANIC_EXIT(); }}')
+            else:
+                self.emit(f'if (idx < 0) {{ fprintf(stderr, "CADL Safety Panic: Key [%lld] not found in map<{kt}, {vt}>!\\n", (long long)key); _CADL_PANIC_EXIT(); }}')
             self.emit("return &m->vals[idx];")
             self.indent -= 1
             self.emit("}")
-            self.emit(f"static inline {ct} {mn}_get({mn} m, const char *key) {{ return *{mn}_at(m, key); }}")
-            self.emit(f"static inline bool {mn}_del({mn} m, const char *key) {{")
+            self.emit(f"static inline {ct} {mn}_get({mn} m, {k_param_t} key) {{ return *{mn}_at(m, key); }}")
+            self.emit(f"static inline {ct} {mn}_get_or({mn} m, {k_param_t} key, {ct} def) {{ int32_t idx = {mn}_find(m, key); return idx >= 0 ? m->vals[idx] : def; }}")
+            self.emit(f"static inline bool {mn}_del({mn} m, {k_param_t} key) {{")
             self.indent += 1
             self.emit(f"int32_t idx = {mn}_find(m, key);")
             self.emit("if (idx < 0) return false;")
-            self.emit("free(m->keys[idx]); m->keys[idx] = NULL; m->state[idx] = 2; m->len--; return true;")
+            if is_str_key:
+                self.emit("free(m->keys[idx]); m->keys[idx] = NULL; m->state[idx] = 2; m->len--; return true;")
+            else:
+                self.emit("m->state[idx] = 2; m->len--; return true;")
+            self.indent -= 1
+            self.emit("}")
+            self.emit(f"static inline {k_vec} {mn}_keys({mn} m) {{")
+            self.indent += 1
+            self.emit(f"{k_vec} out = {k_vec}_create();")
+            self.emit("if (!m) return out;")
+            self.emit("for (int32_t i = 0; i < m->cap; i++) {")
+            self.indent += 1
+            if is_str_key:
+                self.emit(f"if (m->state[i] == 1) {{ size_t l = strlen(m->keys[i]); char *cp = _cadl_str_alloc(l + 1); memcpy(cp, m->keys[i], l + 1); {k_vec}_push(out, cp); }}")
+            else:
+                self.emit(f"if (m->state[i] == 1) {k_vec}_push(out, m->keys[i]);")
+            self.indent -= 1
+            self.emit("}")
+            self.emit("return out;")
+            self.indent -= 1
+            self.emit("}")
+            self.emit(f"static inline {v_vec} {mn}_values({mn} m) {{")
+            self.indent += 1
+            self.emit(f"{v_vec} out = {v_vec}_create();")
+            self.emit("if (!m) return out;")
+            self.emit("for (int32_t i = 0; i < m->cap; i++) {")
+            self.indent += 1
+            self.emit(f"if (m->state[i] == 1) {v_vec}_push(out, m->vals[i]);")
+            self.indent -= 1
+            self.emit("}")
+            self.emit("return out;")
             self.indent -= 1
             self.emit("}")
             self.emit(f"static inline void {mn}_clear({mn} m) {{")
             self.indent += 1
-            self.emit("for (int32_t i = 0; i < m->cap; i++) { if (m->state[i] == 1) { free(m->keys[i]); m->keys[i] = NULL; } m->state[i] = 0; }")
+            if is_str_key:
+                self.emit("for (int32_t i = 0; i < m->cap; i++) { if (m->state[i] == 1) { free(m->keys[i]); m->keys[i] = NULL; } m->state[i] = 0; }")
+            else:
+                self.emit("for (int32_t i = 0; i < m->cap; i++) { m->state[i] = 0; }")
             self.emit("m->len = 0;")
             self.indent -= 1
             self.emit("}")
@@ -2390,19 +2490,54 @@ class CCodegen:
                 acc = f"str_concat({acc}, {ch})"
             return acc
         if isinstance(expr, PoolAlloc):
-            arena_var = self.arena_stack[-1]
-            return f"{expr.struct_name}_pool_create(&{arena_var}, {self.emit_expr(expr.cap_expr)})"
+            cap_c = self.emit_expr(expr.cap_expr) if expr.cap_expr is not None else "64"
+            if self.arena_stack:
+                arena_var = self.arena_stack[-1]
+                return f"{expr.struct_name}_pool_create(&{arena_var}, {cap_c})"
+            return f"{expr.struct_name}_pool_create_heap({cap_c})"
         if isinstance(expr, MethodCall):
             obj_t = self.infer_type(expr.obj)
             if obj_t.startswith("pool<") and obj_t.endswith(">"):
                 sname = obj_t[5:-1]
                 obj_c = self.emit_expr(expr.obj)
+                if expr.method == "insert":
+                    return f"{sname}_pool_insert({obj_c}, {self.emit_expr(expr.args[0])})"
                 if expr.method == "spawn":
                     return f"{sname}_pool_spawn({obj_c})"
+                if expr.method == "get":
+                    on = self.opt_mangle(sname)
+                    h_c = self.emit_expr(expr.args[0])
+                    self.try_counter += 1
+                    tp = f"_cadl_pg_p_{self.try_counter}"
+                    th = f"_cadl_pg_h_{self.try_counter}"
+                    self.emit(f"{sname}_POOL {tp} = {obj_c}; CadlHandle {th} = {h_c};")
+                    return f"({sname}_pool_alive({tp}, {th}) ? (({on}){{ .is_some = true, .val = {tp}->data[{th}.idx] }}) : (({on}){{ .is_some = false }}))"
+                if expr.method == "set":
+                    return f"{sname}_pool_set({obj_c}, {self.emit_expr(expr.args[0])}, {self.emit_expr(expr.args[1])})"
+                if expr.method == "remove":
+                    on = self.opt_mangle(sname)
+                    h_c = self.emit_expr(expr.args[0])
+                    self.try_counter += 1
+                    tp = f"_cadl_pr_p_{self.try_counter}"
+                    th = f"_cadl_pr_h_{self.try_counter}"
+                    tr = f"_cadl_pr_r_{self.try_counter}"
+                    self.emit(f"{sname}_POOL {tp} = {obj_c}; CadlHandle {th} = {h_c}; {on} {tr} = {{ .is_some = false }};")
+                    self.emit(f"if ({sname}_pool_alive({tp}, {th})) {{ {tr}.is_some = true; {tr}.val = {tp}->data[{th}.idx]; {sname}_pool_despawn({tp}, {th}); }}")
+                    return tr
                 if expr.method == "despawn":
                     return f"{sname}_pool_despawn({obj_c}, {self.emit_expr(expr.args[0])})"
                 if expr.method == "alive":
                     return f"{sname}_pool_alive({obj_c}, {self.emit_expr(expr.args[0])})"
+                if expr.method == "len":
+                    return f"(({obj_c}) ? ({obj_c})->count : 0)"
+                if expr.method == "cap":
+                    return f"(({obj_c}) ? ({obj_c})->cap : 0)"
+                if expr.method == "clear":
+                    return f"{sname}_pool_clear({obj_c})"
+                if expr.method == "free":
+                    if isinstance(expr.obj, Ident):
+                        return f"({sname}_pool_free({obj_c}), ({obj_c} = NULL))"
+                    return f"{sname}_pool_free({obj_c})"
             if obj_t.startswith("chan<") and obj_t.endswith(">"):
                 et = obj_t[5:-1]
                 cn = f"Chan_{_mangle_type_atom(et)}"
@@ -2442,6 +2577,22 @@ class CCodegen:
                     return f"{vn}_push({obj_c}, {val_c})"
                 if expr.method == "pop":
                     return f"{vn}_pop({obj_c})"
+                if expr.method == "first":
+                    return f"{vn}_first({obj_c})"
+                if expr.method == "last":
+                    return f"{vn}_last({obj_c})"
+                if expr.method == "is_empty":
+                    return f"{vn}_is_empty({obj_c})"
+                if expr.method == "reserve":
+                    return f"{vn}_reserve({obj_c}, (int32_t)({self.emit_expr(expr.args[0])}))"
+                if expr.method == "extend":
+                    return f"{vn}_extend({obj_c}, {self.emit_expr(expr.args[0])})"
+                if expr.method == "reverse":
+                    return f"{vn}_reverse({obj_c})"
+                if expr.method == "remove":
+                    return f"{vn}_remove({obj_c}, (int32_t)({self.emit_expr(expr.args[0])}))"
+                if expr.method == "swap_remove":
+                    return f"{vn}_swap_remove({obj_c}, (int32_t)({self.emit_expr(expr.args[0])}))"
                 if expr.method == "clear":
                     return f"{vn}_clear({obj_c})"
                 if expr.method == "free":
@@ -2792,10 +2943,18 @@ class CCodegen:
                     return f"{mn}_set({obj_c}, {self.emit_expr(expr.args[0])}, {self._emit_coerced(expr.args[1], vt)})"
                 if expr.method == "get":
                     return f"{mn}_get({obj_c}, {self.emit_expr(expr.args[0])})"
+                if expr.method == "get_or":
+                    return f"{mn}_get_or({obj_c}, {self.emit_expr(expr.args[0])}, {self._emit_coerced(expr.args[1], vt)})"
                 if expr.method == "has":
                     return f"{mn}_has({obj_c}, {self.emit_expr(expr.args[0])})"
                 if expr.method == "del":
                     return f"{mn}_del({obj_c}, {self.emit_expr(expr.args[0])})"
+                if expr.method == "is_empty":
+                    return f"{mn}_is_empty({obj_c})"
+                if expr.method == "keys":
+                    return f"{mn}_keys({obj_c})"
+                if expr.method == "values":
+                    return f"{mn}_values({obj_c})"
                 if expr.method == "clear":
                     return f"{mn}_clear({obj_c})"
                 if expr.method == "free":
@@ -2912,6 +3071,8 @@ class CCodegen:
             if expr.op == "-" and (ut, "neg") in self.methods:
                 mfn = self.methods[(ut, "neg")]
                 return f"{mfn.name}({self.emit_expr(expr.expr)})"
+            if expr.op == "&":
+                return f"((void *)&({self.emit_expr(expr.expr)}))"
             return f"({expr.op}{self.emit_expr(expr.expr)})"
         if isinstance(expr, BinOp):
             lt = self.infer_type(expr.left)
@@ -2983,6 +3144,17 @@ class CCodegen:
                 return f'{self.emit_expr(expr.obj)}[cadl_dbg_bounds_check({self.emit_expr(expr.index)}, ({soa_c})->len, "{self.infer_type(expr.obj.obj)}.{expr.obj.field}", "{fn_esc}", {expr.line})]'
             return f"{self.emit_expr(expr.obj)}[{self.emit_expr(expr.index)}]"
         if isinstance(expr, CallExpr):
+            if expr.callee == "hot_state_sync_in":
+                st_c = self.emit_expr(expr.args[0])
+                ver_c = self.emit_expr(expr.args[1])
+                s_c = self.emit_expr(expr.args[2])
+                s_t = self.infer_type(expr.args[2])
+                return f"_cadl_hot_sync_in_{s_t}({st_c}, {ver_c}, &({s_c}))"
+            if expr.callee == "hot_state_sync_out":
+                st_c = self.emit_expr(expr.args[0])
+                s_c = self.emit_expr(expr.args[1])
+                s_t = self.infer_type(expr.args[1])
+                return f"_cadl_hot_sync_out_{s_t}({st_c}, &({s_c}))"
             if expr.callee == "Some":
                 exp_opt = self.expected_type if (self.expected_type and self.expected_type.startswith("Option<") and self.expected_type.endswith(">")) else None
                 inner_t = exp_opt[7:-1] if exp_opt else None
@@ -3010,11 +3182,65 @@ class CCodegen:
             if expr.callee == "panic":
                 fn_esc = expr.filename.replace("\\", "/")
                 return f'_cadl_panic_impl({self.emit_expr(expr.args[0])}, "{fn_esc}", {expr.line})'
-            if expr.callee == "to_f32":
-                return f"((float)({self.emit_expr(expr.args[0])}))"
+            if expr.callee in ("input", "read_line", "read_int", "read_i64", "read_float", "read_f32", "read_f64", "read_bool", "pause"):
+                fn_map = {
+                    "input": "_cadl_input", "read_line": "_cadl_input",
+                    "read_int": "_cadl_read_int", "read_i64": "_cadl_read_i64",
+                    "read_float": "_cadl_read_float", "read_f32": "_cadl_read_float",
+                    "read_f64": "_cadl_read_f64", "read_bool": "_cadl_read_bool",
+                    "pause": "_cadl_pause",
+                }
+                prompt_c = self.emit_expr(expr.args[0]) if expr.args else '""'
+                return f"{fn_map[expr.callee]}({prompt_c})"
+            if expr.callee == "rand":
+                return f"_cadl_rand_int({self.emit_expr(expr.args[0])}, {self.emit_expr(expr.args[1])})"
+            if expr.callee == "exit":
+                return f"_cadl_exit({self.emit_expr(expr.args[0])})"
+            if expr.callee == "to_str":
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                return f"_cadl_to_str_{at}({ac})"
             if expr.callee == "to_i32":
-                return f"((int32_t)({self.emit_expr(expr.args[0])}))"
-            if expr.callee in ("sqrt", "sin", "cos", "atan2"):
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                return f"parse_int({ac})" if at == "str" else f"((int32_t)({ac}))"
+            if expr.callee == "to_i64":
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                return f"parse_i64({ac})" if at == "str" else f"((int64_t)({ac}))"
+            if expr.callee == "to_f32":
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                return f"parse_float({ac})" if at == "str" else f"((float)({ac}))"
+            if expr.callee == "to_f64":
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                return f"parse_f64({ac})" if at == "str" else f"((double)({ac}))"
+            if expr.callee == "to_bool":
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                if at == "str":
+                    return f"parse_bool({ac})"
+                return f"(({ac}) != 0)"
+            if expr.callee == "abs":
+                at = self.infer_type(expr.args[0])
+                return f"_cadl_abs_{at}({self.emit_expr(expr.args[0])})"
+            if expr.callee in ("min", "max"):
+                t1, t2 = self.infer_type(expr.args[0]), self.infer_type(expr.args[1])
+                ct = "f64" if "f64" in (t1, t2) else ("f32" if "f32" in (t1, t2) else ("i64" if "i64" in (t1, t2) else "i32"))
+                return f"_cadl_{expr.callee}_{ct}({self.emit_expr(expr.args[0])}, {self.emit_expr(expr.args[1])})"
+            if expr.callee == "len":
+                at = self.infer_type(expr.args[0])
+                ac = self.emit_expr(expr.args[0])
+                if at == "str":
+                    return f"str_len({ac})"
+                if _is_array_type(at):
+                    _, arr_n = _split_array_type(at)
+                    return str(arr_n)
+                if at.startswith("Pool<"):
+                    return f"(({ac})->count)"
+                return f"(({ac})->len)"
+            if expr.callee in ("sqrt", "sin", "cos", "tan", "atan2", "pow", "floor", "ceil", "round"):
                 args_c = ", ".join(self.emit_expr(a) for a in expr.args)
                 return f"{expr.callee}f({args_c})"
             if expr.callee in self.closures:
@@ -3063,3 +3289,156 @@ class CCodegen:
             args_c = ", ".join(self.emit_expr(a) for a in expr.args)
             return f"{expr.callee}({args_c})"
         raise RuntimeError(f"Unsupported expression: {expr}")
+
+    def _emit_pool_helpers(self, sn: str, c_elem: str):
+        self.emit(f"typedef struct {{ int32_t cap; int32_t count; int32_t next_slot; int32_t free_top; bool heap_owned; {c_elem} *data; uint32_t *gen; uint8_t *alive; int32_t *free_list; }} {sn}_POOL_Data;")
+        self.emit(f"typedef {sn}_POOL_Data *{sn}_POOL;")
+        self.emit(f"static inline {sn}_POOL {sn}_pool_create(CadlArena *a, int32_t cap) {{")
+        self.indent += 1
+        self.emit("if (cap < 1) cap = 16;")
+        self.emit(f"{sn}_POOL p = ({sn}_POOL)cadl_arena_alloc(a, sizeof({sn}_POOL_Data));")
+        self.emit("p->cap = cap; p->count = 0; p->next_slot = 0; p->free_top = 0; p->heap_owned = false;")
+        self.emit(f"p->data = ({c_elem} *)cadl_arena_alloc(a, (size_t)cap * sizeof({c_elem}));")
+        self.emit("p->gen = (uint32_t *)cadl_arena_alloc(a, (size_t)cap * sizeof(uint32_t));")
+        self.emit("p->alive = (uint8_t *)cadl_arena_alloc(a, (size_t)cap * sizeof(uint8_t));")
+        self.emit("p->free_list = (int32_t *)cadl_arena_alloc(a, (size_t)cap * sizeof(int32_t));")
+        self.emit(f"memset(p->data, 0, (size_t)cap * sizeof({c_elem}));")
+        self.emit("memset(p->alive, 0, (size_t)cap);")
+        self.emit("for (int32_t i = 0; i < cap; i++) p->gen[i] = 1u;")
+        self.emit("return p;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline {sn}_POOL {sn}_pool_create_heap(int32_t cap) {{")
+        self.indent += 1
+        self.emit("if (cap < 1) cap = 64;")
+        self.emit(f"{sn}_POOL p = ({sn}_POOL)calloc(1, sizeof({sn}_POOL_Data));")
+        self.emit("p->cap = cap; p->count = 0; p->next_slot = 0; p->free_top = 0; p->heap_owned = true;")
+        self.emit(f"p->data = ({c_elem} *)calloc((size_t)cap, sizeof({c_elem}));")
+        self.emit("p->gen = (uint32_t *)malloc((size_t)cap * sizeof(uint32_t));")
+        self.emit("p->alive = (uint8_t *)calloc((size_t)cap, sizeof(uint8_t));")
+        self.emit("p->free_list = (int32_t *)malloc((size_t)cap * sizeof(int32_t));")
+        self.emit("for (int32_t i = 0; i < cap; i++) p->gen[i] = 1u;")
+        self.emit("return p;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline bool {sn}_pool_grow({sn}_POOL p) {{")
+        self.indent += 1
+        self.emit("if (!p || !p->heap_owned) return false;")
+        self.emit("int32_t old_cap = p->cap; int32_t new_cap = old_cap < 16 ? 32 : old_cap * 2;")
+        self.emit(f"p->data = ({c_elem} *)realloc(p->data, (size_t)new_cap * sizeof({c_elem}));")
+        self.emit("p->gen = (uint32_t *)realloc(p->gen, (size_t)new_cap * sizeof(uint32_t));")
+        self.emit("p->alive = (uint8_t *)realloc(p->alive, (size_t)new_cap * sizeof(uint8_t));")
+        self.emit("p->free_list = (int32_t *)realloc(p->free_list, (size_t)new_cap * sizeof(int32_t));")
+        self.emit(f"memset(p->data + old_cap, 0, (size_t)(new_cap - old_cap) * sizeof({c_elem}));")
+        self.emit("memset(p->alive + old_cap, 0, (size_t)(new_cap - old_cap));")
+        self.emit("for (int32_t i = old_cap; i < new_cap; i++) p->gen[i] = 1u;")
+        self.emit("p->cap = new_cap; return true;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline int32_t {sn}_pool_alloc_slot({sn}_POOL p) {{")
+        self.indent += 1
+        self.emit("if (!p) return -1;")
+        self.emit("if (p->free_top > 0) return p->free_list[--p->free_top];")
+        self.emit(f"if (p->next_slot >= p->cap && !{sn}_pool_grow(p)) return -1;")
+        self.emit("return p->next_slot++;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline CadlHandle {sn}_pool_spawn({sn}_POOL p) {{")
+        self.indent += 1
+        self.emit(f"int32_t idx = {sn}_pool_alloc_slot(p);")
+        self.emit("if (idx < 0) { CadlHandle invalid = { -1, 0u }; return invalid; }")
+        self.emit(f"p->alive[idx] = 1; p->count++; memset(&p->data[idx], 0, sizeof({c_elem}));")
+        self.emit("CadlHandle h = { idx, p->gen[idx] }; return h;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline CadlHandle {sn}_pool_insert({sn}_POOL p, {c_elem} val) {{")
+        self.indent += 1
+        self.emit(f"int32_t idx = {sn}_pool_alloc_slot(p);")
+        self.emit("if (idx < 0) { CadlHandle invalid = { -1, 0u }; return invalid; }")
+        self.emit("p->alive[idx] = 1; p->count++; p->data[idx] = val;")
+        self.emit("CadlHandle h = { idx, p->gen[idx] }; return h;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline bool {sn}_pool_alive({sn}_POOL p, CadlHandle h) {{")
+        self.indent += 1
+        self.emit("return p != NULL && h.idx >= 0 && h.idx < p->cap && p->alive[h.idx] && p->gen[h.idx] == h.gen;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline bool {sn}_pool_set({sn}_POOL p, CadlHandle h, {c_elem} val) {{")
+        self.indent += 1
+        self.emit(f"if (!{sn}_pool_alive(p, h)) return false;")
+        self.emit("p->data[h.idx] = val; return true;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline void {sn}_pool_despawn({sn}_POOL p, CadlHandle h) {{")
+        self.indent += 1
+        self.emit(f"if ({sn}_pool_alive(p, h)) {{ p->alive[h.idx] = 0; p->gen[h.idx]++; p->count--; p->free_list[p->free_top++] = h.idx; }}")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline void {sn}_pool_clear({sn}_POOL p) {{")
+        self.indent += 1
+        self.emit("if (!p) return;")
+        self.emit("for (int32_t i = 0; i < p->next_slot; i++) { if (p->alive[i]) { p->alive[i] = 0; p->gen[i]++; } }")
+        self.emit("p->count = 0; p->free_top = 0; p->next_slot = 0;")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline void {sn}_pool_free({sn}_POOL p) {{")
+        self.indent += 1
+        self.emit("if (p && p->heap_owned) { free(p->data); free(p->gen); free(p->alive); free(p->free_list); free(p); }")
+        self.indent -= 1
+        self.emit("}")
+        self.emit(f"static inline {c_elem} *{sn}_pool_at({sn}_POOL p, CadlHandle h) {{")
+        self.indent += 1
+        self.emit(f"if (!{sn}_pool_alive(p, h)) {{")
+        self.indent += 1
+        self.emit(f'fprintf(stderr, "CADL Safety Panic: Use-after-free on handle<{sn}> (slot %d, handle gen %u != live gen %u)!\\n", h.idx, h.gen, (p != NULL && h.idx >= 0 && h.idx < p->cap) ? p->gen[h.idx] : 0u);')
+        self.emit("_CADL_PANIC_EXIT();")
+        self.indent -= 1
+        self.emit("}")
+        self.emit("return &p->data[h.idx];")
+        self.indent -= 1
+        self.emit("}")
+        self.emit()
+
+    def _uses_legacy_3d(self) -> bool:
+        """Return True only if the program calls legacy built-in gl_*/gltf_*/ui_*/raycast_* functions."""
+        prefixes = ("gl_", "gltf_", "ui_", "raycast_", "char_")
+        found = False
+        import dataclasses as _dc
+
+        def walk(node):
+            nonlocal found
+            if found or node is None:
+                return
+            if isinstance(node, CallExpr):
+                if node.callee.startswith(prefixes):
+                    found = True
+                    return
+                for a in node.args:
+                    walk(a)
+                return
+            if isinstance(node, list):
+                for item in node:
+                    walk(item)
+                return
+            if _dc.is_dataclass(node):
+                for f in _dc.fields(node):
+                    if f.name in ("filename", "line", "op", "type_name", "struct_name"):
+                        continue
+                    v = getattr(node, f.name)
+                    if isinstance(v, list):
+                        for item in v:
+                            if isinstance(item, tuple):
+                                for sub in item:
+                                    if _dc.is_dataclass(sub):
+                                        walk(sub)
+                            elif _dc.is_dataclass(item):
+                                walk(item)
+                    elif _dc.is_dataclass(v):
+                        walk(v)
+
+        for fn in self.funcs.values():
+            walk(fn.body)
+            if found:
+                return True
+        return False

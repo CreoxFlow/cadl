@@ -1,0 +1,205 @@
+// CADL v11 Phase 1C: Generational Pool<T> / Handle<T> + Escape & Concurrency Safety + Entity Benchmark
+
+struct Entity {
+    id: i32,
+    hp: f64,
+    x: f64,
+    y: f64,
+}
+
+fn make_entity(id: i32) -> Entity {
+    return Entity {
+        id: id,
+        hp: 100.0 + id * 0.5,
+        x: id * 1.5,
+        y: id * -0.25,
+    };
+}
+
+fn test_basic_pool_and_stale_handles() {
+    let p: Pool<Entity> = Pool<Entity>();
+    assert(p.len() == 0, "fresh pool should be empty");
+    assert(p.cap() >= 16, "default heap pool capacity should be >= 16");
+
+    let h1: Handle<Entity> = p.insert(make_entity(101));
+    let h2: Handle<Entity> = p.insert(make_entity(202));
+    let h3: Handle<Entity> = p.insert(make_entity(303));
+    assert(p.len() == 3, "pool len should be 3");
+    assert(p.alive(h1), "h1 should be alive");
+    assert(p.alive(h2), "h2 should be alive");
+    assert(p.alive(h3), "h3 should be alive");
+
+    // Generational get returns Option<Entity>
+    match p.get(h2) {
+        Some(e) => {
+            assert(e.id == 202, "h2 entity id should be 202");
+        }
+        None => {
+            assert(false, "h2 should exist");
+        }
+    }
+
+    // Update in place via set(h, val)
+    let updated: Entity = Entity { id: 202, hp: 55.5, x: 9.0, y: -4.0 };
+    assert(p.set(h2, updated), "set on live handle should return true");
+    let e2: Entity = p.get(h2).expect("h2 should still be alive after set");
+    assert(e2.hp > 55.0 && e2.hp < 56.0, "h2 hp should be updated");
+
+    // Remove h2 -> returns Some(removed_entity)
+    match p.remove(h2) {
+        Some(rem) => {
+            assert(rem.id == 202, "removed entity id should be 202");
+        }
+        None => {
+            assert(false, "remove(h2) should return Some");
+        }
+    }
+    assert(p.len() == 2, "pool len should be 2 after remove");
+    assert(!p.alive(h2), "h2 should not be alive after remove");
+
+    // Stale handle detection BEFORE slot reuse
+    assert(p.get(h2).is_none(), "get on removed handle must return None");
+    assert(p.remove(h2).is_none(), "double remove must return None");
+    assert(!p.set(h2, make_entity(999)), "set on stale handle must return false");
+
+    // Re-insert into freed slot -> generation bumps!
+    let h4: Handle<Entity> = p.insert(make_entity(404));
+    assert(p.len() == 3, "pool len should be 3 after re-insert");
+    assert(p.alive(h4), "h4 should be alive");
+    assert(!p.alive(h2), "stale h2 must remain dead even after slot reuse");
+    assert(p.get(h2).is_none(), "get(h2) must still return None after slot reuse");
+    assert(p.get(h4).expect("h4 must be Some").id == 404, "h4 must point to entity 404");
+
+    // Clear bumps all active generations and resets len to 0
+    p.clear();
+    assert(p.len() == 0, "len should be 0 after clear");
+    assert(!p.alive(h1), "h1 dead after clear");
+    assert(!p.alive(h3), "h3 dead after clear");
+    assert(!p.alive(h4), "h4 dead after clear");
+    assert(p.get(h4).is_none(), "get(h4) None after clear");
+}
+
+fn test_arena_pool_and_primitives() {
+    // Primitive element pool (heap-backed with auto-grow)
+    let nums: Pool<i32> = Pool<i32>(4);
+    let handles: vec<Handle<i32>> = vec<Handle<i32>>();
+    let i: i32 = 0;
+    while i < 64 {
+        handles.push(nums.insert(i * 10));
+        i = i + 1;
+    }
+    assert(nums.len() == 64, "auto-grown Pool<i32> should hold 64 items");
+    assert(nums.cap() >= 64, "Pool<i32> capacity should have grown >= 64");
+    assert(nums.get(handles[37]).expect("handle 37") == 370, "handle 37 should be 370");
+
+    // Arena-backed Pool<Entity> (scoped inside arena)
+    arena scratch(1024 * 1024) {
+        let ap: pool<Entity> = pool<Entity>(32);
+        let ah1: handle<Entity> = ap.insert(make_entity(1));
+        let ah2: handle<Entity> = ap.insert(make_entity(2));
+        assert(ap.len() == 2, "arena pool len should be 2");
+        assert(ap.remove(ah1).expect("ah1").id == 1, "arena pool remove ah1");
+        let ah3: handle<Entity> = ap.insert(make_entity(3));
+        assert(!ap.alive(ah1), "arena pool stale ah1 detected");
+        assert(ap.get(ah3).expect("ah3").id == 3, "arena pool ah3 ok");
+        assert(ap.alive(ah2), "arena pool ah2 still alive");
+    }
+}
+
+fn test_safe_spawn_with_handles_and_chan() {
+    // Handle<T> and chan<T> are Send-safe across tasks
+    let p: Pool<Entity> = Pool<Entity>(16);
+    let h1: Handle<Entity> = p.insert(make_entity(77));
+    let ch: chan<Handle<Entity>> = chan<Handle<Entity>>(4);
+
+    let worker = spawn {
+        ch.send(h1);
+        return 1;
+    };
+    let done: i32 = worker.join();
+    assert(done == 1, "worker task returned 1");
+    let recv_h: Handle<Entity> = ch.recv().expect("channel recv");
+    let ent: Entity = p.get(recv_h).expect("received handle must resolve in pool");
+    assert(ent.id == 77, "received handle points to entity 77");
+}
+
+fn run_entity_benchmark() {
+    let N: i32 = 50000;
+    let t0: f64 = clock_ms();
+
+    let world: Pool<Entity> = Pool<Entity>();
+    let handles: vec<Handle<Entity>> = vec<Handle<Entity>>();
+
+    // 1. Insert 50,000 entities (auto-growing heap Pool<Entity>)
+    let i: i32 = 0;
+    while i < N {
+        handles.push(world.insert(make_entity(i)));
+        i = i + 1;
+    }
+    assert(world.len() == N, "benchmark pool should contain 50,000 entities");
+
+    // 2. Generational lookup across all 50,000 handles
+    let hp_sum: f64 = 0.0;
+    i = 0;
+    while i < N {
+        if let Some(e) = world.get(handles[i]) {
+            hp_sum = hp_sum + e.hp;
+        }
+        i = i + 1;
+    }
+    assert(hp_sum > 0.0, "benchmark hp_sum should be positive");
+
+    // 3. Remove every even entity (25,000 O(1) free-list pushes)
+    let removed_count: i32 = 0;
+    i = 0;
+    while i < N {
+        if world.remove(handles[i]).is_some() {
+            removed_count = removed_count + 1;
+        }
+        i = i + 2;
+    }
+    assert(removed_count == 25000, "should remove 25,000 even entities");
+    assert(world.len() == 25000, "25,000 entities should remain");
+
+    // 4. Re-insert 25,000 new entities (O(1) free-list pops) + verify stale handles rejected
+    let new_handles: vec<Handle<Entity>> = vec<Handle<Entity>>();
+    i = 0;
+    while i < 25000 {
+        new_handles.push(world.insert(make_entity(100000 + i)));
+        i = i + 1;
+    }
+    assert(world.len() == N, "pool should be back to 50,000 entities");
+
+    let stale_rejected: i32 = 0;
+    i = 0;
+    while i < N {
+        if world.get(handles[i]).is_none() {
+            stale_rejected = stale_rejected + 1;
+        }
+        i = i + 2;
+    }
+    assert(stale_rejected == 25000, "all 25,000 stale handles must be rejected");
+
+    let live_new: i32 = 0;
+    i = 0;
+    while i < 25000 {
+        if let Some(e) = world.get(new_handles[i]) {
+            if e.id == 100000 + i {
+                live_new = live_new + 1;
+            }
+        }
+        i = i + 1;
+    }
+    assert(live_new == 25000, "all 25,000 re-inserted handles must resolve");
+
+    let dt: f64 = clock_ms() - t0;
+    print(f"BENCH_POOL_50K_OK elapsed_ms={dt:.2f} hp_sum={hp_sum:.1f}");
+}
+
+fn main() {
+    test_basic_pool_and_stale_handles();
+    test_arena_pool_and_primitives();
+    test_safe_spawn_with_handles_and_chan();
+    run_entity_benchmark();
+    print("PHASE1C_POOL_ESCAPE_ALL_PASSED");
+}

@@ -58,6 +58,11 @@ def main():
         ("09_v10_c_interop", "test_c_interop_v102.cadl"),
         ("11_v10_skinned_raycast_ui", "test_v104_engine.cadl"),
         ("12_v11_generics_result", "test_generics_result_v11.cadl"),
+        ("13_v11_pool_escape", "test_pool_escape_v11.cadl"),
+        ("14_v12_cadl_gfx", "test_cadl_gfx_headless.cadl"),
+        ("16_everyday_stdlib", "test_everyday_stdlib.cadl"),
+        ("14_v13_stdlib", "test_selfhost_stdlib.cadl"),
+        ("../examples/sunlit_meadow", "test_sunlit_meadow_headless.cadl"),
     ]
 
     negative_tests = [
@@ -90,12 +95,21 @@ def main():
         ("12_v11_generics_result", "neg_try_in_non_result_fn.cadl"),
         ("12_v11_generics_result", "neg_try_err_type_mismatch.cadl"),
         ("12_v11_generics_result", "neg_try_option_in_result_fn.cadl"),
+        ("13_v11_pool_escape", "neg_escape_stack_addr.cadl"),
+        ("13_v11_pool_escape", "neg_escape_stack_ref_indirect.cadl"),
+        ("13_v11_pool_escape", "neg_escape_arena_pool.cadl"),
+        ("13_v11_pool_escape", "neg_spawn_capture_vec.cadl"),
+        ("13_v11_pool_escape", "neg_spawn_capture_pool.cadl"),
+        ("13_v11_pool_escape", "neg_spawn_mutate_outer.cadl"),
+        ("13_v11_pool_escape", "neg_pool_use_after_free.cadl"),
     ]
 
     compile_only_demos = [
         ("05_phase3_3d_capsule_pbr", "demo_3d_v87.cadl"),
         ("06_phase4_gltf_hud", "demo_gltf_hud_v88.cadl"),
         ("11_v10_skinned_raycast_ui", "demo_v104_3d_ui_raycast.cadl"),
+        ("14_v12_cadl_gfx", "demo_cadl_gfx_scene.cadl"),
+        ("../examples/sunlit_meadow", "sunlit_meadow.cadl"),
     ]
 
     passed = 0
@@ -145,6 +159,27 @@ def main():
     v103_script = os.path.join(v103_dir, "run_v103_tests.py")
     rc, out, dt = run_cmd([sys.executable, v103_script, cadlc], cwd=v103_dir)
     report("10_v10_incremental_hotreload/run_v103_tests.py", rc == 0, dt, out)
+
+    # 5b. CADL v12 Phase 2B live shader & struct-safe hot-reload suite
+    v12_2b_dir = os.path.join(tests_root, "15_v12_hotreload_v2")
+    v12_2b_script = os.path.join(v12_2b_dir, "run_v12_2b_tests.py")
+    v12_2b_cmd = [sys.executable, v12_2b_script, cadlc]
+    if args.sanitize:
+        v12_2b_cmd.append("--sanitize")
+    rc, out, dt = run_cmd(v12_2b_cmd, cwd=v12_2b_dir)
+    report("15_v12_hotreload_v2/run_v12_2b_tests.py", rc == 0, dt, out)
+
+    # 5c. CADL v13 Phase 3A rustc-grade diagnostics snapshot & zero-GCC-leak suite
+    v13_3a_dir = os.path.join(tests_root, "17_v13_diagnostics")
+    v13_3a_script = os.path.join(v13_3a_dir, "run_v13_3a_tests.py")
+    rc, out, dt = run_cmd([sys.executable, v13_3a_script, cadlc], cwd=v13_3a_dir)
+    report("17_v13_diagnostics/run_v13_3a_tests.py [diag]", rc == 0, dt, out)
+
+    # 5d. CADL v13 Phase 3C self-hosting Stage-1 -> Stage-2 -> Stage-3 bootstrap suite
+    v13_3c_dir = os.path.join(tests_root, "18_v13_bootstrap")
+    v13_3c_script = os.path.join(v13_3c_dir, "run_v13_3c_bootstrap.py")
+    rc, out, dt = run_cmd([sys.executable, v13_3c_script, cadlc], cwd=v13_3c_dir)
+    report("18_v13_bootstrap/run_v13_3c_bootstrap.py [bootstrap]", rc == 0, dt, out)
 
     # 6. LSP end-to-end test suite
     lsp_script = os.path.join(tests_root, "07_phase5_lsp", "test_lsp_v89.py")

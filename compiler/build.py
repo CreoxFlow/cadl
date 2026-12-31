@@ -49,7 +49,10 @@ def compile_native(
         if debug:
             flags = [cc, "-O0", "-g", "-std=c99", "-DCADL_DEBUG=1"]
         else:
-            flags = [cc, "-O3", "-march=native", "-std=c99"]
+            if os.name == "nt":
+                flags = [cc, "-O3", "-mtune=native", "-mno-avx", "-std=c99"]
+            else:
+                flags = [cc, "-O3", "-march=native", "-std=c99"]
         if sanitize:
             flags.append("-fsanitize=address,undefined")
         if use_openmp:
@@ -85,7 +88,7 @@ def compile_native(
 # Incremental Build Cache, Benchmark Runner & WebAssembly Backend
 # =============================================================================
 
-_CADL_CACHE_VERSION = "10.0.0"
+_CADL_CACHE_VERSION = "13.1.1"
 
 
 def _get_cache_dir(entry_path: Optional[str] = None) -> str:
@@ -238,7 +241,12 @@ def compile_incremental_cached(
     if debug:
         c_flags = ["-O0", "-g", "-std=c99", "-DCADL_DEBUG=1"]
     else:
-        c_flags = ["-O3", "-march=native", "-std=c99"]
+        if os.name == "nt":
+            c_flags = ["-O3", "-mtune=native", "-mno-avx", "-std=c99"]
+        else:
+            c_flags = ["-O3", "-march=native", "-std=c99"]
+    if os.name == "nt":
+        c_flags.append("-mstackrealign")
     if sanitize:
         c_flags.append("-fsanitize=address,undefined")
     if use_openmp:

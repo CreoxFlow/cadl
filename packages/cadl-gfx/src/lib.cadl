@@ -1,0 +1,262 @@
+// cadl-gfx v1.0.0 — Standalone OpenGL 3.3 Core 3D Engine Package for CADL v12
+// Add `cadl-gfx = "1.0"` under [dependencies] in cadl.toml, then `import cadl_gfx as gfx;`
+
+import c "../include/cadl_gfx.h" as raw with "cadl_gfx_core.c";
+
+pub fn init(title: str, width: i32, height: i32) -> i32 {
+    return raw.gfx_init(title, width, height);
+}
+
+pub fn init_headless(width: i32, height: i32) -> i32 {
+    return raw.gfx_init_headless(width, height);
+}
+
+pub fn shutdown() {
+    raw.gfx_shutdown();
+}
+
+pub fn is_open() -> bool {
+    return raw.gfx_is_open();
+}
+
+pub fn poll_events() -> bool {
+    return raw.gfx_poll_events();
+}
+
+pub fn begin_frame(r: f32, g: f32, b: f32) {
+    raw.gfx_begin_frame(r, g, b);
+}
+
+pub fn end_frame() {
+    raw.gfx_end_frame();
+}
+
+pub fn set_camera(ex: f32, ey: f32, ez: f32, tx: f32, ty: f32, tz: f32, fov_deg: f32) {
+    let cam = raw.GfxCamera {
+        eye_x: ex,
+        eye_y: ey,
+        eye_z: ez,
+        target_x: tx,
+        target_y: ty,
+        target_z: tz,
+        fov_deg: fov_deg,
+        near_plane: 0.1,
+        far_plane: 500.0,
+    };
+    raw.gfx_set_camera(cam);
+}
+
+pub fn set_dir_light(dx: f32, dy: f32, dz: f32, r: f32, g: f32, b: f32, intensity: f32, cast_shadows: bool) {
+    let l = raw.GfxDirLight {
+        dir_x: dx,
+        dir_y: dy,
+        dir_z: dz,
+        color_r: r,
+        color_g: g,
+        color_b: b,
+        intensity: intensity,
+        cast_shadows: cast_shadows,
+    };
+    raw.gfx_set_dir_light(l);
+}
+
+pub fn begin_shadow_pass() {
+    raw.gfx_begin_shadow_pass();
+}
+
+pub fn end_shadow_pass() {
+    raw.gfx_end_shadow_pass();
+}
+
+pub fn draw_sky_dome(
+    zr: f32, zg: f32, zb: f32,
+    hr: f32, hg: f32, hb: f32,
+    gr: f32, gg: f32, gb: f32,
+    sx: f32, sy: f32, sz: f32,
+    sun_intensity: f32
+) {
+    let sky = raw.GfxSkyParams {
+        zenith_r: zr, zenith_g: zg, zenith_b: zb,
+        horizon_r: hr, horizon_g: hg, horizon_b: hb,
+        ground_r: gr, ground_g: gg, ground_b: gb,
+        sun_x: sx, sun_y: sy, sun_z: sz,
+        sun_intensity: sun_intensity,
+    };
+    raw.gfx_draw_sky_dome(sky);
+}
+
+pub fn validate_glsl330(src: str) -> bool {
+    return raw.gfx_validate_glsl330(src);
+}
+
+pub fn compile_shader(vert_src: str, frag_src: str) -> i32 {
+    return raw.gfx_compile_shader(vert_src, frag_src);
+}
+
+pub fn load_shader_files(vert_path: str, frag_path: str) -> i32 {
+    return raw.gfx_load_shader_files(vert_path, frag_path);
+}
+
+pub fn hot_reload_shader(id: i32) -> i32 {
+    return raw.gfx_hot_reload_shader(id);
+}
+
+pub fn hot_reload_all_shaders() -> i32 {
+    return raw.gfx_hot_reload_all_shaders();
+}
+
+pub fn shader_reload_count(id: i32) -> i32 {
+    return raw.gfx_shader_reload_count(id);
+}
+
+pub fn shader_error_count(id: i32) -> i32 {
+    return raw.gfx_shader_error_count(id);
+}
+
+pub fn shader_last_error(id: i32) -> str {
+    return raw.gfx_shader_last_error(id);
+}
+
+pub fn use_pbr_shader(id: i32) -> bool {
+    return raw.gfx_use_pbr_shader(id);
+}
+
+pub fn use_sky_shader(id: i32) -> bool {
+    return raw.gfx_use_sky_shader(id);
+}
+
+pub fn set_env(time_sec: f32, wind_strength: f32, day_hour: f32) {
+    raw.gfx_set_env(time_sec, wind_strength, day_hour);
+}
+
+pub fn set_cull_face(enabled: bool) {
+    raw.gfx_set_cull_face(enabled);
+}
+
+pub fn destroy_shader(id: i32) {
+    raw.gfx_destroy_shader(id);
+}
+
+pub fn default_pbr_shader() -> i32 {
+    return raw.gfx_default_pbr_shader();
+}
+
+pub fn default_sky_shader() -> i32 {
+    return raw.gfx_default_sky_shader();
+}
+
+pub fn default_shadow_shader() -> i32 {
+    return raw.gfx_default_shadow_shader();
+}
+
+pub fn create_cube(size: f32) -> i32 {
+    return raw.gfx_create_cube_mesh(size);
+}
+
+pub fn create_sphere(radius: f32, rings: i32, sectors: i32) -> i32 {
+    return raw.gfx_create_sphere_mesh(radius, rings, sectors);
+}
+
+pub fn create_plane(width: f32, depth: f32, subdiv: i32) -> i32 {
+    return raw.gfx_create_plane_mesh(width, depth, subdiv);
+}
+
+pub fn meadow_height(x: f32, z: f32, hill_amp: f32) -> f32 {
+    return raw.gfx_meadow_height(x, z, hill_amp);
+}
+
+pub fn create_grass_blade(width: f32, height: f32) -> i32 {
+    return raw.gfx_create_grass_blade_mesh(width, height);
+}
+
+pub fn create_meadow_terrain(size: f32, subdiv: i32, hill_amp: f32) -> i32 {
+    return raw.gfx_create_meadow_terrain_mesh(size, subdiv, hill_amp);
+}
+
+pub fn create_cone(radius: f32, height: f32, sectors: i32) -> i32 {
+    return raw.gfx_create_cone_mesh(radius, height, sectors);
+}
+
+pub fn create_cylinder(radius: f32, height: f32, sectors: i32) -> i32 {
+    return raw.gfx_create_cylinder_mesh(radius, height, sectors);
+}
+
+pub fn mesh_vertex_count(id: i32) -> i32 {
+    return raw.gfx_mesh_vertex_count(id);
+}
+
+pub fn mesh_index_count(id: i32) -> i32 {
+    return raw.gfx_mesh_index_count(id);
+}
+
+pub fn destroy_mesh(id: i32) {
+    raw.gfx_destroy_mesh(id);
+}
+
+pub fn draw_mesh_ex(mesh_h: i32, px: f32, py: f32, pz: f32, rot_y: f32, sx: f32, sy: f32, sz: f32, r: f32, g: f32, b: f32, metallic: f32, roughness: f32, emissive: f32) {
+    let mat = raw.GfxMaterial {
+        albedo_r: r,
+        albedo_g: g,
+        albedo_b: b,
+        metallic: metallic,
+        roughness: roughness,
+        ao: 1.0,
+        emissive: emissive,
+    };
+    raw.gfx_draw_mesh_scaled(mesh_h, px, py, pz, rot_y, sx, sy, sz, mat);
+}
+
+pub fn draw_mesh(mesh_h: i32, px: f32, py: f32, pz: f32, rot_y: f32, scale: f32, r: f32, g: f32, b: f32, metallic: f32, roughness: f32) {
+    let mat = raw.GfxMaterial {
+        albedo_r: r,
+        albedo_g: g,
+        albedo_b: b,
+        metallic: metallic,
+        roughness: roughness,
+        ao: 1.0,
+        emissive: 0.0,
+    };
+    raw.gfx_draw_mesh(mesh_h, px, py, pz, rot_y, scale, mat);
+}
+
+pub fn instance_begin(mesh_h: i32) {
+    raw.gfx_instance_begin(mesh_h);
+}
+
+pub fn instance_push(px: f32, py: f32, pz: f32, rot_y: f32, sx: f32, sy: f32, sz: f32, r: f32, g: f32, b: f32) -> bool {
+    let inst = raw.GfxInstance {
+        px: px, py: py, pz: pz,
+        rot_y: rot_y,
+        sx: sx, sy: sy, sz: sz,
+        r: r, g: g, b: b,
+    };
+    return raw.gfx_instance_push(inst);
+}
+
+pub fn instance_flush(r: f32, g: f32, b: f32, metallic: f32, roughness: f32) -> i32 {
+    let mat = raw.GfxMaterial {
+        albedo_r: r,
+        albedo_g: g,
+        albedo_b: b,
+        metallic: metallic,
+        roughness: roughness,
+        ao: 1.0,
+        emissive: 0.0,
+    };
+    return raw.gfx_instance_flush(mat);
+}
+
+pub fn stats_gl_major() -> i32 { return raw.gfx_get_stats().gl_major; }
+pub fn stats_gl_minor() -> i32 { return raw.gfx_get_stats().gl_minor; }
+pub fn stats_is_core_profile() -> bool { return raw.gfx_get_stats().is_core_profile; }
+pub fn stats_draw_calls() -> i32 { return raw.gfx_get_stats().draw_calls; }
+pub fn stats_instanced_draw_calls() -> i32 { return raw.gfx_get_stats().instanced_draw_calls; }
+pub fn stats_total_instances() -> i32 { return raw.gfx_get_stats().total_instances; }
+pub fn stats_triangles() -> i32 { return raw.gfx_get_stats().triangles_submitted; }
+pub fn stats_active_meshes() -> i32 { return raw.gfx_get_stats().active_meshes; }
+pub fn stats_active_shaders() -> i32 { return raw.gfx_get_stats().active_shaders; }
+pub fn stats_shadow_pass_completed() -> bool { return raw.gfx_get_stats().shadow_pass_completed; }
+pub fn stats_sky_dome_drawn() -> bool { return raw.gfx_get_stats().sky_dome_drawn; }
+pub fn stats_sky_cull_disabled() -> bool { return raw.gfx_get_stats().sky_cull_disabled; }
+pub fn view_proj_checksum() -> f32 { return raw.gfx_view_proj_checksum(); }
+pub fn light_space_checksum() -> f32 { return raw.gfx_light_space_checksum(); }

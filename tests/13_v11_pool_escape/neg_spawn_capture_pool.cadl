@@ -1,0 +1,14 @@
+// EXPECT ERROR: capturing non-Send mutable Pool<T> inside spawn
+struct Item {
+    id: i32,
+}
+
+fn main() {
+    let p: Pool<Item> = Pool<Item>();
+    let t = spawn {
+        let h = p.insert(Item { id: 1 });
+        return p.len();
+    };
+    let n: i32 = t.join();
+    print(n);
+}

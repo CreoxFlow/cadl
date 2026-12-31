@@ -1,0 +1,27 @@
+// Phase 2B Live Hot-Reload Module v1 — Original GameState struct layout
+
+struct GameState {
+    hp: i32,
+    px: f32,
+    py: f32,
+    score: i32,
+    active: bool,
+    name: str
+}
+
+pub fn hot_tick(state: ptr, dt: f32) -> i32 {
+    let mut g = GameState {
+        hp: 100,
+        px: 1.5,
+        py: 9.0,
+        score: 0,
+        active: true,
+        name: "hero"
+    };
+    hot_state_sync_in(state, 1, g);
+    g.hp = g.hp - 5;
+    g.px = g.px + 2.5;
+    g.score = g.score + 10 * to_i32(dt);
+    hot_state_sync_out(state, g);
+    return g.score;
+}

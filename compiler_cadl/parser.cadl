@@ -1,0 +1,690 @@
+// CADL v13 Self-Hosted Compiler — Recursive Descent Parser
+import "ast.cadl";
+import "lexer.cadl";
+
+struct Parser {
+    prog: Program,
+    toks: vec<Token>,
+    pos: vec<i32>
+}
+
+fn parser_new(prog: Program, toks: vec<Token>) -> Parser {
+    let pos = vec<i32>();
+    pos.push(0);
+    return Parser { prog: prog, toks: toks, pos: pos };
+}
+
+fn p_peek(ps: Parser) -> Token {
+    let idx = ps.pos[0];
+    if idx >= ps.toks.len {
+        return ps.toks[ps.toks.len - 1];
+    }
+    return ps.toks[idx];
+}
+
+fn p_peek_at(ps: Parser, offset: i32) -> Token {
+    let idx = ps.pos[0] + offset;
+    if idx >= ps.toks.len {
+        return ps.toks[ps.toks.len - 1];
+    }
+    return ps.toks[idx];
+}
+
+fn p_advance(ps: Parser) -> Token {
+    let tok = p_peek(ps);
+    if ps.pos[0] < ps.toks.len - 1 {
+        ps.pos[0] = ps.pos[0] + 1;
+    }
+    return tok;
+}
+
+fn p_check(ps: Parser, kind: TokKind) -> bool {
+    let t = p_peek(ps);
+    return t.kind == kind;
+}
+
+fn p_match(ps: Parser, kind: TokKind) -> bool {
+    if p_check(ps, kind) {
+        p_advance(ps);
+        return true;
+    }
+    return false;
+}
+
+fn p_expect(ps: Parser, kind: TokKind, expected: str) -> Token {
+    if p_check(ps, kind) {
+        return p_advance(ps);
+    }
+    let t = p_peek(ps);
+    let msg = str_concat("Expected ", str_concat(expected, str_concat(", found '", str_concat(t.text, "'"))));
+    prog_error(ps.prog, "E0101", msg, t.file, t.line, t.col, "");
+    return t;
+}
+
+fn parse_type(ps: Parser) -> str {
+    let t = p_expect(ps, TokKind::TK_IDENT, "type name");
+    if str_eq(t.text, "vec") && p_check(ps, TokKind::TK_LT) {
+        p_advance(ps);
+        let elem = parse_type(ps);
+        p_expect(ps, TokKind::TK_GT, "'>'");
+        return str_concat("vec<", str_concat(elem, ">"));
+    }
+    if str_eq(t.text, "map") && p_check(ps, TokKind::TK_LT) {
+        p_advance(ps);
+        let kt = parse_type(ps);
+        p_expect(ps, TokKind::TK_COMMA, "','");
+        let vt = parse_type(ps);
+        p_expect(ps, TokKind::TK_GT, "'>'");
+        return str_concat("map<", str_concat(kt, str_concat(",", str_concat(vt, ">"))));
+    }
+    return t.text;
+}
+
+fn parse_expr(ps: Parser, allow_struct: i32) -> i32 {
+    return parse_or(ps, allow_struct);
+}
+
+fn parse_or(ps: Parser, allow_struct: i32) -> i32 {
+    let left = parse_and(ps, allow_struct);
+    while p_check(ps, TokKind::TK_OROR) {
+        let op = p_advance(ps);
+        let right = parse_and(ps, allow_struct);
+        let n = make_node(NodeKind::ND_BINOP, op.file, op.line, op.col);
+        n.op = "||";
+        n.left = left;
+        n.right = right;
+        left = prog_add_node(ps.prog, n);
+    }
+    return left;
+}
+
+fn parse_and(ps: Parser, allow_struct: i32) -> i32 {
+    let left = parse_eq(ps, allow_struct);
+    while p_check(ps, TokKind::TK_ANDAND) {
+        let op = p_advance(ps);
+        let right = parse_eq(ps, allow_struct);
+        let n = make_node(NodeKind::ND_BINOP, op.file, op.line, op.col);
+        n.op = "&&";
+        n.left = left;
+        n.right = right;
+        left = prog_add_node(ps.prog, n);
+    }
+    return left;
+}
+
+fn parse_eq(ps: Parser, allow_struct: i32) -> i32 {
+    let left = parse_cmp(ps, allow_struct);
+    while p_check(ps, TokKind::TK_EQEQ) || p_check(ps, TokKind::TK_BANGEQ) {
+        let op = p_advance(ps);
+        let right = parse_cmp(ps, allow_struct);
+        let n = make_node(NodeKind::ND_BINOP, op.file, op.line, op.col);
+        n.op = op.text;
+        n.left = left;
+        n.right = right;
+        left = prog_add_node(ps.prog, n);
+    }
+    return left;
+}
+
+fn parse_cmp(ps: Parser, allow_struct: i32) -> i32 {
+    let left = parse_add(ps, allow_struct);
+    while p_check(ps, TokKind::TK_LT) || p_check(ps, TokKind::TK_LTEQ) || p_check(ps, TokKind::TK_GT) || p_check(ps, TokKind::TK_GTEQ) {
+        let op = p_advance(ps);
+        let right = parse_add(ps, allow_struct);
+        let n = make_node(NodeKind::ND_BINOP, op.file, op.line, op.col);
+        n.op = op.text;
+        n.left = left;
+        n.right = right;
+        left = prog_add_node(ps.prog, n);
+    }
+    return left;
+}
+
+fn parse_add(ps: Parser, allow_struct: i32) -> i32 {
+    let left = parse_mul(ps, allow_struct);
+    while p_check(ps, TokKind::TK_PLUS) || p_check(ps, TokKind::TK_MINUS) {
+        let op = p_advance(ps);
+        let right = parse_mul(ps, allow_struct);
+        let n = make_node(NodeKind::ND_BINOP, op.file, op.line, op.col);
+        n.op = op.text;
+        n.left = left;
+        n.right = right;
+        left = prog_add_node(ps.prog, n);
+    }
+    return left;
+}
+
+fn parse_mul(ps: Parser, allow_struct: i32) -> i32 {
+    let left = parse_unary(ps, allow_struct);
+    while p_check(ps, TokKind::TK_STAR) || p_check(ps, TokKind::TK_SLASH) || p_check(ps, TokKind::TK_PERCENT) {
+        let op = p_advance(ps);
+        let right = parse_unary(ps, allow_struct);
+        let n = make_node(NodeKind::ND_BINOP, op.file, op.line, op.col);
+        n.op = op.text;
+        n.left = left;
+        n.right = right;
+        left = prog_add_node(ps.prog, n);
+    }
+    return left;
+}
+
+fn parse_unary(ps: Parser, allow_struct: i32) -> i32 {
+    if p_check(ps, TokKind::TK_MINUS) || p_check(ps, TokKind::TK_BANG) {
+        let op = p_advance(ps);
+        let operand = parse_unary(ps, allow_struct);
+        let n = make_node(NodeKind::ND_UNARY, op.file, op.line, op.col);
+        n.op = op.text;
+        n.left = operand;
+        return prog_add_node(ps.prog, n);
+    }
+    return parse_cast(ps, allow_struct);
+}
+
+fn parse_cast(ps: Parser, allow_struct: i32) -> i32 {
+    let expr = parse_postfix(ps, allow_struct);
+    while p_check(ps, TokKind::TK_AS) {
+        let kw = p_advance(ps);
+        let tname = parse_type(ps);
+        let n = make_node(NodeKind::ND_CAST, kw.file, kw.line, kw.col);
+        n.left = expr;
+        n.type_name = tname;
+        expr = prog_add_node(ps.prog, n);
+    }
+    return expr;
+}
+
+fn parse_postfix(ps: Parser, allow_struct: i32) -> i32 {
+    let expr = parse_primary(ps, allow_struct);
+    while true {
+        if p_check(ps, TokKind::TK_DOT) {
+            let dot = p_advance(ps);
+            let member = p_expect(ps, TokKind::TK_IDENT, "field or method name");
+            if p_check(ps, TokKind::TK_LPAREN) {
+                p_advance(ps);
+                let args = vec<i32>();
+                if !p_check(ps, TokKind::TK_RPAREN) {
+                    args.push(parse_expr(ps, 1));
+                    while p_match(ps, TokKind::TK_COMMA) {
+                        if p_check(ps, TokKind::TK_RPAREN) { break; }
+                        args.push(parse_expr(ps, 1));
+                    }
+                }
+                p_expect(ps, TokKind::TK_RPAREN, "')'");
+                let start = ps.prog.child_ids.len;
+                for a in args {
+                    ps.prog.child_ids.push(a);
+                }
+                let n = make_node(NodeKind::ND_METHOD_CALL, dot.file, dot.line, dot.col);
+                n.left = expr;
+                n.name = member.text;
+                n.child_start = start;
+                n.child_count = args.len;
+                expr = prog_add_node(ps.prog, n);
+            } else {
+                let n = make_node(NodeKind::ND_FIELD, dot.file, dot.line, dot.col);
+                n.left = expr;
+                n.name = member.text;
+                expr = prog_add_node(ps.prog, n);
+            }
+            continue;
+        }
+        if p_check(ps, TokKind::TK_LBRACKET) {
+            let lb = p_advance(ps);
+            let idx = parse_expr(ps, 1);
+            p_expect(ps, TokKind::TK_RBRACKET, "']'");
+            let n = make_node(NodeKind::ND_INDEX, lb.file, lb.line, lb.col);
+            n.left = expr;
+            n.right = idx;
+            expr = prog_add_node(ps.prog, n);
+            continue;
+        }
+        break;
+    }
+    return expr;
+}
+
+fn parse_primary(ps: Parser, allow_struct: i32) -> i32 {
+    let t = p_peek(ps);
+
+    if t.kind == TokKind::TK_INT {
+        p_advance(ps);
+        let n = make_node(NodeKind::ND_INT_LIT, t.file, t.line, t.col);
+        n.text = t.text;
+        return prog_add_node(ps.prog, n);
+    }
+    if t.kind == TokKind::TK_FLOAT {
+        p_advance(ps);
+        let n = make_node(NodeKind::ND_FLOAT_LIT, t.file, t.line, t.col);
+        n.text = t.text;
+        return prog_add_node(ps.prog, n);
+    }
+    if t.kind == TokKind::TK_STR {
+        p_advance(ps);
+        let n = make_node(NodeKind::ND_STR_LIT, t.file, t.line, t.col);
+        n.text = t.text;
+        return prog_add_node(ps.prog, n);
+    }
+    if t.kind == TokKind::TK_TRUE {
+        p_advance(ps);
+        let n = make_node(NodeKind::ND_BOOL_LIT, t.file, t.line, t.col);
+        n.flag = 1;
+        return prog_add_node(ps.prog, n);
+    }
+    if t.kind == TokKind::TK_FALSE {
+        p_advance(ps);
+        let n = make_node(NodeKind::ND_BOOL_LIT, t.file, t.line, t.col);
+        n.flag = 0;
+        return prog_add_node(ps.prog, n);
+    }
+    if t.kind == TokKind::TK_LPAREN {
+        p_advance(ps);
+        let inner = parse_expr(ps, 1);
+        p_expect(ps, TokKind::TK_RPAREN, "')'");
+        return inner;
+    }
+
+    if t.kind == TokKind::TK_IDENT {
+        // vec<T>()
+        let nxt = p_peek_at(ps, 1);
+        if str_eq(t.text, "vec") && nxt.kind == TokKind::TK_LT {
+            p_advance(ps);
+            p_advance(ps);
+            let elem = parse_type(ps);
+            p_expect(ps, TokKind::TK_GT, "'>'");
+            p_expect(ps, TokKind::TK_LPAREN, "'('");
+            p_expect(ps, TokKind::TK_RPAREN, "')'");
+            let n = make_node(NodeKind::ND_VEC_ALLOC, t.file, t.line, t.col);
+            n.type_name = elem;
+            return prog_add_node(ps.prog, n);
+        }
+        // map<K, V>()
+        if str_eq(t.text, "map") && nxt.kind == TokKind::TK_LT {
+            p_advance(ps);
+            p_advance(ps);
+            let kt = parse_type(ps);
+            p_expect(ps, TokKind::TK_COMMA, "','");
+            let vt = parse_type(ps);
+            p_expect(ps, TokKind::TK_GT, "'>'");
+            p_expect(ps, TokKind::TK_LPAREN, "'('");
+            p_expect(ps, TokKind::TK_RPAREN, "')'");
+            let n = make_node(NodeKind::ND_MAP_ALLOC, t.file, t.line, t.col);
+            n.name = kt;
+            n.text = vt;
+            n.type_name = str_concat("map<", str_concat(kt, str_concat(",", str_concat(vt, ">"))));
+            return prog_add_node(ps.prog, n);
+        }
+
+        p_advance(ps);
+
+        // EnumName::Variant
+        if p_check(ps, TokKind::TK_COLONCOLON) {
+            p_advance(ps);
+            let v = p_expect(ps, TokKind::TK_IDENT, "enum variant name");
+            let n = make_node(NodeKind::ND_ENUM_LIT, t.file, t.line, t.col);
+            n.name = t.text;
+            n.text = v.text;
+            return prog_add_node(ps.prog, n);
+        }
+
+        // StructName { field: expr, ... }
+        if allow_struct == 1 && p_check(ps, TokKind::TK_LBRACE) {
+            p_advance(ps);
+            let fnames = vec<str>();
+            let fvals = vec<i32>();
+            while !p_check(ps, TokKind::TK_RBRACE) && !p_check(ps, TokKind::TK_EOF) {
+                let fn_tok = p_expect(ps, TokKind::TK_IDENT, "field name");
+                p_expect(ps, TokKind::TK_COLON, "':'");
+                let fv = parse_expr(ps, 1);
+                fnames.push(fn_tok.text);
+                fvals.push(fv);
+                if !p_match(ps, TokKind::TK_COMMA) {
+                    break;
+                }
+            }
+            p_expect(ps, TokKind::TK_RBRACE, "'}'");
+            let start = ps.prog.lit_field_names.len;
+            for i in 0..fnames.len {
+                ps.prog.lit_field_names.push(fnames[i]);
+                ps.prog.lit_field_vals.push(fvals[i]);
+            }
+            let n = make_node(NodeKind::ND_STRUCT_LIT, t.file, t.line, t.col);
+            n.name = t.text;
+            n.child_start = start;
+            n.child_count = fnames.len;
+            return prog_add_node(ps.prog, n);
+        }
+
+        // Function call name(args...)
+        if p_check(ps, TokKind::TK_LPAREN) {
+            p_advance(ps);
+            let args = vec<i32>();
+            if !p_check(ps, TokKind::TK_RPAREN) {
+                args.push(parse_expr(ps, 1));
+                while p_match(ps, TokKind::TK_COMMA) {
+                    if p_check(ps, TokKind::TK_RPAREN) { break; }
+                    args.push(parse_expr(ps, 1));
+                }
+            }
+            p_expect(ps, TokKind::TK_RPAREN, "')'");
+            let start = ps.prog.child_ids.len;
+            for a in args {
+                ps.prog.child_ids.push(a);
+            }
+            let n = make_node(NodeKind::ND_CALL, t.file, t.line, t.col);
+            n.name = t.text;
+            n.child_start = start;
+            n.child_count = args.len;
+            return prog_add_node(ps.prog, n);
+        }
+
+        // Identifier
+        let n = make_node(NodeKind::ND_IDENT, t.file, t.line, t.col);
+        n.name = t.text;
+        return prog_add_node(ps.prog, n);
+    }
+
+    let msg = str_concat("Unexpected token '", str_concat(t.text, "' in expression"));
+    prog_error(ps.prog, "E0102", msg, t.file, t.line, t.col, "");
+    p_advance(ps);
+    let err_n = make_node(NodeKind::ND_INT_LIT, t.file, t.line, t.col);
+    err_n.text = "0";
+    return prog_add_node(ps.prog, err_n);
+}
+
+fn parse_block(ps: Parser) -> i32 {
+    let lb = p_expect(ps, TokKind::TK_LBRACE, "'{'");
+    let stmts = vec<i32>();
+    while !p_check(ps, TokKind::TK_RBRACE) && !p_check(ps, TokKind::TK_EOF) {
+        stmts.push(parse_stmt(ps));
+    }
+    p_expect(ps, TokKind::TK_RBRACE, "'}'");
+    let start = ps.prog.child_ids.len;
+    for s in stmts {
+        ps.prog.child_ids.push(s);
+    }
+    let n = make_node(NodeKind::ND_BLOCK, lb.file, lb.line, lb.col);
+    n.child_start = start;
+    n.child_count = stmts.len;
+    return prog_add_node(ps.prog, n);
+}
+
+fn parse_if(ps: Parser) -> i32 {
+    let kw = p_expect(ps, TokKind::TK_IF, "'if'");
+    let cond = parse_expr(ps, 0);
+    let then_blk = parse_block(ps);
+    let else_blk = -1;
+    if p_match(ps, TokKind::TK_ELSE) {
+        if p_check(ps, TokKind::TK_IF) {
+            else_blk = parse_if(ps);
+        } else {
+            else_blk = parse_block(ps);
+        }
+    }
+    let n = make_node(NodeKind::ND_IF, kw.file, kw.line, kw.col);
+    n.left = cond;
+    n.right = then_blk;
+    n.extra = else_blk;
+    return prog_add_node(ps.prog, n);
+}
+
+fn parse_stmt(ps: Parser) -> i32 {
+    let t = p_peek(ps);
+
+    if t.kind == TokKind::TK_LBRACE {
+        return parse_block(ps);
+    }
+
+    if t.kind == TokKind::TK_LET {
+        p_advance(ps);
+        let is_mut = 0;
+        if p_match(ps, TokKind::TK_MUT) {
+            is_mut = 1;
+        }
+        let name_tok = p_expect(ps, TokKind::TK_IDENT, "variable name");
+        let tname = "";
+        if p_match(ps, TokKind::TK_COLON) {
+            tname = parse_type(ps);
+        }
+        p_expect(ps, TokKind::TK_EQ, "'='");
+        let init = parse_expr(ps, 1);
+        p_expect(ps, TokKind::TK_SEMI, "';'");
+        let n = make_node(NodeKind::ND_LET, t.file, t.line, t.col);
+        n.name = name_tok.text;
+        n.type_name = tname;
+        n.left = init;
+        n.flag = is_mut;
+        return prog_add_node(ps.prog, n);
+    }
+
+    if t.kind == TokKind::TK_IF {
+        return parse_if(ps);
+    }
+
+    if t.kind == TokKind::TK_WHILE {
+        p_advance(ps);
+        let cond = parse_expr(ps, 0);
+        let body = parse_block(ps);
+        let n = make_node(NodeKind::ND_WHILE, t.file, t.line, t.col);
+        n.left = cond;
+        n.right = body;
+        return prog_add_node(ps.prog, n);
+    }
+
+    if t.kind == TokKind::TK_FOR {
+        p_advance(ps);
+        let vtok = p_expect(ps, TokKind::TK_IDENT, "loop variable");
+        p_expect(ps, TokKind::TK_IN, "'in'");
+        let first = parse_expr(ps, 0);
+        if p_match(ps, TokKind::TK_DOTDOT) {
+            let end_e = parse_expr(ps, 0);
+            let body = parse_block(ps);
+            let n = make_node(NodeKind::ND_FOR_RANGE, t.file, t.line, t.col);
+            n.name = vtok.text;
+            n.left = first;
+            n.right = end_e;
+            n.extra = body;
+            return prog_add_node(ps.prog, n);
+        } else {
+            let body = parse_block(ps);
+            let n = make_node(NodeKind::ND_FOR_IN, t.file, t.line, t.col);
+            n.name = vtok.text;
+            n.left = first;
+            n.right = body;
+            return prog_add_node(ps.prog, n);
+        }
+    }
+
+    if t.kind == TokKind::TK_RETURN {
+        p_advance(ps);
+        let val = -1;
+        if !p_check(ps, TokKind::TK_SEMI) {
+            val = parse_expr(ps, 1);
+        }
+        p_expect(ps, TokKind::TK_SEMI, "';'");
+        let n = make_node(NodeKind::ND_RETURN, t.file, t.line, t.col);
+        n.left = val;
+        return prog_add_node(ps.prog, n);
+    }
+
+    if t.kind == TokKind::TK_BREAK {
+        p_advance(ps);
+        p_expect(ps, TokKind::TK_SEMI, "';'");
+        let n = make_node(NodeKind::ND_BREAK, t.file, t.line, t.col);
+        return prog_add_node(ps.prog, n);
+    }
+
+    if t.kind == TokKind::TK_CONTINUE {
+        p_advance(ps);
+        p_expect(ps, TokKind::TK_SEMI, "';'");
+        let n = make_node(NodeKind::ND_CONTINUE, t.file, t.line, t.col);
+        return prog_add_node(ps.prog, n);
+    }
+
+    if t.kind == TokKind::TK_FREE {
+        p_advance(ps);
+        p_expect(ps, TokKind::TK_LPAREN, "'('");
+        let target = parse_expr(ps, 1);
+        p_expect(ps, TokKind::TK_RPAREN, "')'");
+        p_expect(ps, TokKind::TK_SEMI, "';'");
+        let n = make_node(NodeKind::ND_FREE, t.file, t.line, t.col);
+        n.left = target;
+        return prog_add_node(ps.prog, n);
+    }
+
+    let expr = parse_expr(ps, 1);
+    if p_check(ps, TokKind::TK_EQ) || p_check(ps, TokKind::TK_PLUSEQ) || p_check(ps, TokKind::TK_MINUSEQ) || p_check(ps, TokKind::TK_STAREQ) || p_check(ps, TokKind::TK_SLASHEQ) {
+        let op = p_advance(ps);
+        let rhs = parse_expr(ps, 1);
+        p_expect(ps, TokKind::TK_SEMI, "';'");
+        let n = make_node(NodeKind::ND_ASSIGN, op.file, op.line, op.col);
+        n.op = op.text;
+        n.left = expr;
+        n.right = rhs;
+        return prog_add_node(ps.prog, n);
+    }
+
+    p_expect(ps, TokKind::TK_SEMI, "';'");
+    let n = make_node(NodeKind::ND_EXPR_STMT, t.file, t.line, t.col);
+    n.left = expr;
+    return prog_add_node(ps.prog, n);
+}
+
+fn parse_top_level(ps: Parser) {
+    while !p_check(ps, TokKind::TK_EOF) {
+        let t = p_peek(ps);
+
+        if t.kind == TokKind::TK_IMPORT {
+            p_advance(ps);
+            let ptok = p_expect(ps, TokKind::TK_STR, "import file path string");
+            p_match(ps, TokKind::TK_SEMI);
+            ps.prog.imports.push(ptok.text);
+            continue;
+        }
+
+        if t.kind == TokKind::TK_ENUM {
+            p_advance(ps);
+            let name_tok = p_expect(ps, TokKind::TK_IDENT, "enum name");
+            p_expect(ps, TokKind::TK_LBRACE, "'{'");
+            let vstart = ps.prog.enum_variants.len;
+            let vcount = 0;
+            while !p_check(ps, TokKind::TK_RBRACE) && !p_check(ps, TokKind::TK_EOF) {
+                let vt = p_expect(ps, TokKind::TK_IDENT, "variant name");
+                ps.prog.enum_variants.push(vt.text);
+                vcount = vcount + 1;
+                if !p_match(ps, TokKind::TK_COMMA) {
+                    break;
+                }
+            }
+            p_expect(ps, TokKind::TK_RBRACE, "'}'");
+            ps.prog.enums.push(EnumDecl {
+                name: name_tok.text,
+                var_start: vstart,
+                var_count: vcount,
+                file: name_tok.file,
+                line: name_tok.line,
+                col: name_tok.col
+            });
+            continue;
+        }
+
+        if t.kind == TokKind::TK_STRUCT {
+            p_advance(ps);
+            let name_tok = p_expect(ps, TokKind::TK_IDENT, "struct name");
+            p_expect(ps, TokKind::TK_LBRACE, "'{'");
+            let fstart = ps.prog.struct_fields.len;
+            let fcount = 0;
+            while !p_check(ps, TokKind::TK_RBRACE) && !p_check(ps, TokKind::TK_EOF) {
+                let ft = p_expect(ps, TokKind::TK_IDENT, "field name");
+                p_expect(ps, TokKind::TK_COLON, "':'");
+                let ftype = parse_type(ps);
+                ps.prog.struct_fields.push(FieldDecl { name: ft.text, type_name: ftype });
+                fcount = fcount + 1;
+                if !p_match(ps, TokKind::TK_COMMA) {
+                    break;
+                }
+            }
+            p_expect(ps, TokKind::TK_RBRACE, "'}'");
+            ps.prog.structs.push(StructDecl {
+                name: name_tok.text,
+                field_start: fstart,
+                field_count: fcount,
+                file: name_tok.file,
+                line: name_tok.line,
+                col: name_tok.col
+            });
+            continue;
+        }
+
+        if t.kind == TokKind::TK_CONST {
+            p_advance(ps);
+            let name_tok = p_expect(ps, TokKind::TK_IDENT, "constant name");
+            p_expect(ps, TokKind::TK_COLON, "':'");
+            let ctype = parse_type(ps);
+            p_expect(ps, TokKind::TK_EQ, "'='");
+            let expr_id = parse_expr(ps, 1);
+            p_expect(ps, TokKind::TK_SEMI, "';'");
+            ps.prog.consts.push(ConstDecl {
+                name: name_tok.text,
+                type_name: ctype,
+                expr_id: expr_id,
+                file: name_tok.file,
+                line: name_tok.line,
+                col: name_tok.col
+            });
+            continue;
+        }
+
+        let is_pub = 0;
+        if p_match(ps, TokKind::TK_PUB) {
+            is_pub = 1;
+        }
+
+        if p_check(ps, TokKind::TK_FN) {
+            p_advance(ps);
+            let name_tok = p_expect(ps, TokKind::TK_IDENT, "function name");
+            p_expect(ps, TokKind::TK_LPAREN, "'('");
+            let pstart = ps.prog.fn_params.len;
+            let pcount = 0;
+            while !p_check(ps, TokKind::TK_RPAREN) && !p_check(ps, TokKind::TK_EOF) {
+                let pmut = 0;
+                if p_match(ps, TokKind::TK_MUT) { pmut = 1; }
+                let pn = p_expect(ps, TokKind::TK_IDENT, "parameter name");
+                p_expect(ps, TokKind::TK_COLON, "':'");
+                let pt = parse_type(ps);
+                ps.prog.fn_params.push(ParamDecl { name: pn.text, type_name: pt, is_mut: pmut });
+                pcount = pcount + 1;
+                if !p_match(ps, TokKind::TK_COMMA) {
+                    break;
+                }
+            }
+            p_expect(ps, TokKind::TK_RPAREN, "')'");
+            let ret_type = "void";
+            if p_match(ps, TokKind::TK_ARROW) {
+                ret_type = parse_type(ps);
+            }
+            let body_id = parse_block(ps);
+            ps.prog.fns.push(FnDecl {
+                name: name_tok.text,
+                param_start: pstart,
+                param_count: pcount,
+                ret_type: ret_type,
+                body_id: body_id,
+                is_pub: is_pub,
+                file: name_tok.file,
+                line: name_tok.line,
+                col: name_tok.col
+            });
+            continue;
+        }
+
+        let msg = str_concat("Unexpected top-level token '", str_concat(t.text, "'"));
+        prog_error(ps.prog, "E0100", msg, t.file, t.line, t.col, "expected fn, struct, enum, const, or import");
+        p_advance(ps);
+    }
+}
+
+fn parse_file_into(prog: Program, src: str, filename: str) {
+    let toks = lex_source(prog, src, filename);
+    let ps = parser_new(prog, toks);
+    parse_top_level(ps);
+}

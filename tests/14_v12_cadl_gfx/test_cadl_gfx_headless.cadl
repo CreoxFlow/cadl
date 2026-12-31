@@ -1,0 +1,103 @@
+// CADL v12 Phase 2A: Standalone cadl-gfx Package Headless & Compile Verification Test
+// Verifies one-line cadl.toml dependency, OpenGL 3.3 Core profile, VAO/VBO/EBO meshes,
+// GLSL 330+ validation, PBR + shadow mapping pass, hardware instancing, and sky dome culling fix.
+
+import cadl_gfx as gfx;
+
+fn main() {
+    // 1. Initialize standalone cadl-gfx in deterministic headless mode
+    let ok: i32 = gfx.init_headless(1280, 720);
+    assert(ok == 1, "cadl-gfx headless init should succeed");
+    assert(gfx.is_open(), "cadl-gfx context should be open");
+
+    // Verify OpenGL 3.3 Core Profile contract + 3 built-in GLSL 330 shaders (PBR, Shadow, Sky)
+    assert(gfx.stats_gl_major() == 3, "GL major must be 3");
+    assert(gfx.stats_gl_minor() == 3, "GL minor must be 3");
+    assert(gfx.stats_is_core_profile(), "must run in OpenGL 3.3 Core Profile");
+    assert(gfx.default_pbr_shader() >= 0, "default PBR GLSL 330 shader compiled");
+    assert(gfx.default_shadow_shader() >= 0, "default shadow GLSL 330 shader compiled");
+    assert(gfx.default_sky_shader() >= 0, "default sky dome GLSL 330 shader compiled");
+    assert(gfx.stats_active_shaders() == 3, "3 built-in GLSL 330 shaders active");
+
+    // 2. GLSL 330+ validation (rejects legacy GLSL 120 / unversioned shaders)
+    let good_vs: str = "#version 330 core\nlayout(location=0) in vec3 p;\nvoid main(){ gl_Position=vec4(p,1.0); }\n";
+    let good_fs: str = "#version 330 core\nout vec4 c;\nvoid main(){ c=vec4(1.0); }\n";
+    let legacy_vs: str = "#version 120\nvoid main(){ gl_Position=gl_Vertex; }\n";
+    assert(gfx.validate_glsl330(good_vs), "GLSL 330 core should validate");
+    assert(!gfx.validate_glsl330(legacy_vs), "legacy GLSL 120 must be rejected");
+    assert(gfx.compile_shader(legacy_vs, good_fs) == -1, "compiling legacy GLSL 120 must fail");
+    let custom_sh: i32 = gfx.compile_shader(good_vs, good_fs);
+    assert(custom_sh >= 0, "compiling valid GLSL 330 shader should succeed");
+    assert(gfx.stats_active_shaders() == 4, "4 shaders active after custom compile");
+    gfx.destroy_shader(custom_sh);
+    assert(gfx.stats_active_shaders() == 3, "3 shaders active after destroy");
+
+    // 3. Procedural VAO/VBO/EBO meshes
+    let cube: i32 = gfx.create_cube(2.0);
+    let sphere: i32 = gfx.create_sphere(1.0, 12, 18);
+    let ground: i32 = gfx.create_plane(80.0, 80.0, 8);
+    assert(cube >= 0 && sphere >= 0 && ground >= 0, "procedural meshes created");
+    assert(gfx.mesh_vertex_count(cube) == 24, "cube has 24 vertices (6 faces x 4)");
+    assert(gfx.mesh_index_count(cube) == 36, "cube has 36 indices (12 triangles)");
+    assert(gfx.mesh_vertex_count(sphere) == 13 * 19, "sphere vertex count matches rings/sectors");
+    assert(gfx.mesh_index_count(ground) == 8 * 8 * 6, "plane index count matches 8x8 subdivisions");
+
+    // 4. Camera + Directional Light + Shadow Pass + Sky Dome (fixed culling) + Hardware Instancing
+    gfx.set_camera(0.0, 6.0, 16.0, 0.0, 1.0, 0.0, 60.0);
+    gfx.set_dir_light(-0.4, -0.85, -0.3, 1.0, 0.95, 0.88, 2.5, true);
+    assert(gfx.view_proj_checksum() > 1.0, "view-projection matrix non-degenerate");
+    assert(gfx.light_space_checksum() > 1.0, "orthographic shadow light-space matrix non-degenerate");
+
+    gfx.begin_frame(0.45, 0.72, 0.95);
+
+    // Shadow depth pass
+    gfx.begin_shadow_pass();
+    gfx.draw_mesh(cube, 0.0, 1.0, 0.0, 0.5, 1.0, 0.8, 0.3, 0.2, 0.1, 0.45);
+    gfx.end_shadow_pass();
+    assert(gfx.stats_shadow_pass_completed(), "2048x2048 shadow depth pass completed");
+
+    // Main PBR pass: ground + hero sphere
+    gfx.draw_mesh(ground, 0.0, 0.0, 0.0, 0.0, 1.0, 0.24, 0.58, 0.26, 0.0, 0.85);
+    gfx.draw_mesh(sphere, 0.0, 2.0, 0.0, 0.0, 1.0, 0.92, 0.78, 0.32, 0.9, 0.2);
+
+    // Hardware instancing: 1,000 cubes in a single instanced draw call!
+    gfx.instance_begin(cube);
+    let i: i32 = 0;
+    while i < 1000 {
+        let gx: f32 = (i % 50) * 1.5 - 37.5;
+        let gz: f32 = (i / 50) * 1.5 - 15.0;
+        let pushed: bool = gfx.instance_push(gx, 0.5, gz, 0.1, 0.8, 1.2, 0.8, 0.3, 0.7, 0.35);
+        assert(pushed, "instance push should succeed");
+        i = i + 1;
+    }
+    let drawn_instances: i32 = gfx.instance_flush(1.0, 1.0, 1.0, 0.05, 0.7);
+    assert(drawn_instances == 1000, "flushed 1000 instances in 1 batch");
+
+    // Procedural GLSL 330 atmospheric sky dome (verifies GL_CULL_FACE disabled invariant)
+    gfx.draw_sky_dome(
+        0.18, 0.48, 0.88,
+        0.65, 0.84, 0.98,
+        0.25, 0.38, 0.24,
+        0.4, 0.85, 0.3,
+        1.2
+    );
+    assert(gfx.stats_sky_dome_drawn(), "sky dome drawn");
+    assert(gfx.stats_sky_cull_disabled(), "sky dome disabled GL_CULL_FACE to prevent dark sky culling bug");
+
+    // Verify draw call & triangle stats
+    assert(gfx.stats_instanced_draw_calls() == 1, "1 hardware instanced draw call");
+    assert(gfx.stats_total_instances() == 1000, "1000 total instances submitted");
+    assert(gfx.stats_draw_calls() == 5, "5 total draw calls (shadow cube + ground + sphere + 1000-instanced batch + sky)");
+    assert(gfx.stats_triangles() > 12000, "triangles submitted includes all 1000 instanced cubes (12k+ tris)");
+
+    gfx.end_frame();
+
+    // Clean teardown (verified zero leaks under ASan/LSan)
+    gfx.destroy_mesh(cube);
+    gfx.destroy_mesh(sphere);
+    gfx.destroy_mesh(ground);
+    gfx.shutdown();
+    assert(!gfx.is_open(), "cadl-gfx closed after shutdown");
+
+    println("PHASE2A_CADL_GFX_HEADLESS_PASSED");
+}

@@ -1,0 +1,234 @@
+// CADL v13 Self-Hosted Compiler — CLI Driver, Module Loader & Native Builder
+import "ast.cadl";
+import "lexer.cadl";
+import "parser.cadl";
+import "typecheck.cadl";
+import "ownership.cadl";
+import "codegen_c.cadl";
+
+fn load_module_recursive(p: Program, filepath: str, loaded: map<str, i32>) {
+    let abs_path = path_abs(filepath);
+    if loaded.has(abs_path) {
+        return;
+    }
+    loaded.set(abs_path, 1);
+
+    if !file_exists(abs_path) {
+        prog_error(p, "E0501", str_concat("Cannot open source file '", str_concat(filepath, "'")), filepath, 0, 0, "check the file path");
+        return;
+    }
+
+    let src = file_read(abs_path);
+    let prev_imports = p.imports.len;
+    parse_file_into(p, src, abs_path);
+
+    let dir = path_dirname(abs_path);
+    let new_imports = vec<str>();
+    for i in prev_imports..p.imports.len {
+        new_imports.push(p.imports[i]);
+    }
+    for imp in new_imports {
+        let target = imp;
+        if !path_is_abs(imp) {
+            target = path_join(dir, imp);
+        }
+        load_module_recursive(p, target, loaded);
+    }
+}
+
+fn find_runtime_header(entry_file: str) -> str {
+    // 1. Check relative to entry file directory (e.g. compiler_cadl/runtime_c99.h)
+    let entry_dir = path_dirname(path_abs(entry_file));
+    let c1 = path_join(entry_dir, "runtime_c99.h");
+    if file_exists(c1) { return c1; }
+
+    // 2. Check ./compiler_cadl/runtime_c99.h from cwd
+    let c2 = path_join(path_join(cwd(), "compiler_cadl"), "runtime_c99.h");
+    if file_exists(c2) { return c2; }
+
+    // 3. Check next to the cadlc executable itself
+    let exe_dir = path_dirname(path_abs(arg_get(0)));
+    let c3 = path_join(exe_dir, "runtime_c99.h");
+    if file_exists(c3) { return c3; }
+    let c4 = path_join(path_join(exe_dir, "compiler_cadl"), "runtime_c99.h");
+    if file_exists(c4) { return c4; }
+
+    // 4. Check CADL_HOME env var if set
+    if env_has("CADL_HOME") {
+        let c5 = path_join(path_join(env_get("CADL_HOME"), "compiler_cadl"), "runtime_c99.h");
+        if file_exists(c5) { return c5; }
+    }
+
+    return "";
+}
+
+fn find_c_compiler() -> str {
+    let cc = which("gcc");
+    if str_len(cc) > 0 { return cc; }
+    cc = which("clang");
+    if str_len(cc) > 0 { return cc; }
+    cc = which("cc");
+    if str_len(cc) > 0 { return cc; }
+    return "";
+}
+
+fn is_windows_host() -> bool {
+    let td = fs_temp_dir();
+    if str_contains(td, "\\") { return true; }
+    if str_len(td) >= 2 && str_byte_at(td, 1) == 58 { return true; }
+    return false;
+}
+
+fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
+    let cc = find_c_compiler();
+    if str_len(cc) == 0 {
+        eprintln("error[E0502]: No C compiler (gcc/clang/cc) found on PATH");
+        return 1;
+    }
+    let args = vec<str>();
+    args.push(cc);
+    args.push("-O2");
+    args.push("-std=c99");
+    if is_windows_host() {
+        args.push("-mno-avx");
+        args.push("-mstackrealign");
+    }
+    args.push(c_file);
+    args.push("-o");
+    args.push(out_exe);
+    if !is_windows_host() {
+        args.push("-lm");
+    }
+    return proc_exec_args(args);
+}
+
+fn print_usage() {
+    println("CADL v13 Self-Hosted Compiler (cadlc_cadl)");
+    println("Usage:");
+    println("  cadlc build <file.cadl> [-o <output>]");
+    println("  cadlc run <file.cadl>");
+    println("  cadlc check <file.cadl>");
+    println("  cadlc emit-c <file.cadl> [-o <out.c>]");
+    println("  cadlc version");
+}
+
+fn main() -> i32 {
+    let cli_args = args_all();
+    if cli_args.len < 2 {
+        print_usage();
+        return 1;
+    }
+
+    let cmd = cli_args[1];
+    if str_eq(cmd, "version") || str_eq(cmd, "--version") {
+        println("cadlc v13.0.0 (self-hosted native CADL compiler)");
+        return 0;
+    }
+
+    if !str_eq(cmd, "build") && !str_eq(cmd, "run") && !str_eq(cmd, "check") && !str_eq(cmd, "emit-c") {
+        eprintln(str_concat("error: Unknown command '", str_concat(cmd, "'")));
+        print_usage();
+        return 1;
+    }
+
+    if cli_args.len < 3 {
+        eprintln("error: Missing input .cadl file");
+        return 1;
+    }
+
+    let input_file = cli_args[2];
+    let out_path = "";
+    let i: i32 = 3;
+    while i < cli_args.len {
+        if str_eq(cli_args[i], "-o") && i + 1 < cli_args.len {
+            out_path = cli_args[i + 1];
+            i = i + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+
+    let p = program_new();
+    let loaded = map<str, i32>();
+    load_module_recursive(p, input_file, loaded);
+
+    if prog_has_errors(p) {
+        return 1;
+    }
+
+    typecheck_program(p);
+    if prog_has_errors(p) {
+        return 1;
+    }
+
+    check_ownership(p);
+    if prog_has_errors(p) {
+        return 1;
+    }
+
+    if str_eq(cmd, "check") {
+        println(str_concat("[cadlc-native] checked ", str_concat(input_file, " (0 errors)")));
+        return 0;
+    }
+
+    let hdr_path = find_runtime_header(input_file);
+    if str_len(hdr_path) == 0 {
+        eprintln("error[E0501]: Could not locate compiler_cadl/runtime_c99.h");
+        return 1;
+    }
+    let runtime_hdr = file_read(hdr_path);
+    let c_code = emit_c_program(p, runtime_hdr);
+
+    if str_eq(cmd, "emit-c") {
+        if str_len(out_path) == 0 {
+            out_path = str_concat(path_stem(input_file), ".c");
+        }
+        if !file_write(out_path, c_code) {
+            eprintln(str_concat("error: Failed to write ", out_path));
+            return 1;
+        }
+        return 0;
+    }
+
+    let stem = path_stem(input_file);
+    let tmp_dir = path_join(fs_temp_dir(), "cadl_selfhost_build");
+    dir_create_all(tmp_dir);
+    let tmp_c = path_join(tmp_dir, str_concat(stem, "_out.c"));
+    if !file_write(tmp_c, c_code) {
+        eprintln(str_concat("error: Failed to write temporary C file ", tmp_c));
+        return 1;
+    }
+
+    if str_eq(cmd, "build") {
+        if str_len(out_path) == 0 {
+            if is_windows_host() {
+                out_path = str_concat(stem, ".exe");
+            } else {
+                out_path = stem;
+            }
+        }
+        let rc = compile_c_to_native(tmp_c, out_path);
+        if rc != 0 {
+            eprintln("error[E0502]: C compiler failed while building native binary");
+            return rc;
+        }
+        return 0;
+    }
+
+    if str_eq(cmd, "run") {
+        let tmp_exe = path_join(tmp_dir, stem);
+        if is_windows_host() {
+            tmp_exe = str_concat(tmp_exe, ".exe");
+        }
+        let rc = compile_c_to_native(tmp_c, tmp_exe);
+        if rc != 0 {
+            eprintln("error[E0502]: C compiler failed while building native binary");
+            return rc;
+        }
+        let run_args = vec<str>();
+        run_args.push(tmp_exe);
+        return proc_exec_args(run_args);
+    }
+
+    return 0;
+}

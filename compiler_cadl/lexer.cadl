@@ -1,0 +1,262 @@
+// CADL v13 Self-Hosted Compiler — Lexer (O(n) byte scanner with file:line:col spans)
+import "ast.cadl";
+
+fn lex_keyword(word: str) -> TokKind {
+    if str_eq(word, "fn") { return TokKind::TK_FN; }
+    if str_eq(word, "struct") { return TokKind::TK_STRUCT; }
+    if str_eq(word, "enum") { return TokKind::TK_ENUM; }
+    if str_eq(word, "const") { return TokKind::TK_CONST; }
+    if str_eq(word, "let") { return TokKind::TK_LET; }
+    if str_eq(word, "mut") { return TokKind::TK_MUT; }
+    if str_eq(word, "if") { return TokKind::TK_IF; }
+    if str_eq(word, "else") { return TokKind::TK_ELSE; }
+    if str_eq(word, "while") { return TokKind::TK_WHILE; }
+    if str_eq(word, "for") { return TokKind::TK_FOR; }
+    if str_eq(word, "in") { return TokKind::TK_IN; }
+    if str_eq(word, "return") { return TokKind::TK_RETURN; }
+    if str_eq(word, "break") { return TokKind::TK_BREAK; }
+    if str_eq(word, "continue") { return TokKind::TK_CONTINUE; }
+    if str_eq(word, "import") { return TokKind::TK_IMPORT; }
+    if str_eq(word, "true") { return TokKind::TK_TRUE; }
+    if str_eq(word, "false") { return TokKind::TK_FALSE; }
+    if str_eq(word, "pub") { return TokKind::TK_PUB; }
+    if str_eq(word, "as") { return TokKind::TK_AS; }
+    if str_eq(word, "free") { return TokKind::TK_FREE; }
+    return TokKind::TK_IDENT;
+}
+
+fn lex_source(p: Program, src: str, filename: str) -> vec<Token> {
+    let toks = vec<Token>();
+    let n = str_len(src);
+    let i: i32 = 0;
+    let line: i32 = 1;
+    let col: i32 = 1;
+
+    while i < n {
+        let ch = str_byte_at(src, i);
+
+        // Whitespace
+        if ch == 32 || ch == 9 || ch == 13 {
+            i = i + 1;
+            col = col + 1;
+            continue;
+        }
+        if ch == 10 {
+            i = i + 1;
+            line = line + 1;
+            col = 1;
+            continue;
+        }
+
+        // Line comment //
+        if ch == 47 && i + 1 < n && str_byte_at(src, i + 1) == 47 {
+            i = i + 2;
+            col = col + 2;
+            while i < n && str_byte_at(src, i) != 10 {
+                i = i + 1;
+                col = col + 1;
+            }
+            continue;
+        }
+
+        // Block comment /* ... */
+        if ch == 47 && i + 1 < n && str_byte_at(src, i + 1) == 42 {
+            i = i + 2;
+            col = col + 2;
+            while i + 1 < n && !(str_byte_at(src, i) == 42 && str_byte_at(src, i + 1) == 47) {
+                if str_byte_at(src, i) == 10 {
+                    line = line + 1;
+                    col = 1;
+                } else {
+                    col = col + 1;
+                }
+                i = i + 1;
+            }
+            if i + 1 < n {
+                i = i + 2;
+                col = col + 2;
+            }
+            continue;
+        }
+
+        let start_col = col;
+        let start_line = line;
+
+        // Identifier or keyword
+        if char_is_alpha(ch) {
+            let start = i;
+            while i < n && char_is_alnum(str_byte_at(src, i)) {
+                i = i + 1;
+                col = col + 1;
+            }
+            let word = str_slice(src, start, i);
+            let kind = lex_keyword(word);
+            toks.push(Token { kind: kind, text: word, file: filename, line: start_line, col: start_col });
+            continue;
+        }
+
+        // Number literal (int / hex / float)
+        if char_is_digit(ch) {
+            let start = i;
+            let is_float = false;
+            if ch == 48 && i + 1 < n && (str_byte_at(src, i + 1) == 120 || str_byte_at(src, i + 1) == 88) {
+                i = i + 2;
+                col = col + 2;
+                while i < n && char_is_hex(str_byte_at(src, i)) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            } else {
+                while i < n && char_is_digit(str_byte_at(src, i)) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+                if i + 1 < n && str_byte_at(src, i) == 46 && char_is_digit(str_byte_at(src, i + 1)) {
+                    is_float = true;
+                    i = i + 1;
+                    col = col + 1;
+                    while i < n && char_is_digit(str_byte_at(src, i)) {
+                        i = i + 1;
+                        col = col + 1;
+                    }
+                }
+            }
+            let num_text = str_slice(src, start, i);
+            if is_float {
+                toks.push(Token { kind: TokKind::TK_FLOAT, text: num_text, file: filename, line: start_line, col: start_col });
+            } else {
+                toks.push(Token { kind: TokKind::TK_INT, text: num_text, file: filename, line: start_line, col: start_col });
+            }
+            continue;
+        }
+
+        // String literal "..." (keep raw escape sequences for clean C emission; decode only when needed)
+        if ch == 34 {
+            i = i + 1;
+            col = col + 1;
+            let sb = sb_with_cap(32);
+            let closed = false;
+            while i < n {
+                let c = str_byte_at(src, i);
+                if c == 34 {
+                    i = i + 1;
+                    col = col + 1;
+                    closed = true;
+                    break;
+                }
+                if c == 10 {
+                    break;
+                }
+                if c == 92 && i + 1 < n {
+                    let nxt = str_byte_at(src, i + 1);
+                    if nxt == 110 { sb_push_byte(sb, 10); }
+                    else if nxt == 114 { sb_push_byte(sb, 13); }
+                    else if nxt == 116 { sb_push_byte(sb, 9); }
+                    else if nxt == 92 { sb_push_byte(sb, 92); }
+                    else if nxt == 34 { sb_push_byte(sb, 34); }
+                    else if nxt == 48 { sb_push_byte(sb, 0); }
+                    else { sb_push_byte(sb, nxt); }
+                    i = i + 2;
+                    col = col + 2;
+                } else {
+                    sb_push_byte(sb, c);
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            let val = sb_to_str(sb);
+            sb_free(sb);
+            if !closed {
+                prog_error(p, "E0002", "Unterminated string literal", filename, start_line, start_col, "add a closing double quote '\"'");
+            }
+            toks.push(Token { kind: TokKind::TK_STR, text: val, file: filename, line: start_line, col: start_col });
+            continue;
+        }
+
+        // Two-character operators
+        let nxt = -1;
+        if i + 1 < n { nxt = str_byte_at(src, i + 1); }
+
+        if ch == 58 && nxt == 58 {
+            toks.push(Token { kind: TokKind::TK_COLONCOLON, text: "::", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 46 && nxt == 46 {
+            toks.push(Token { kind: TokKind::TK_DOTDOT, text: "..", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 45 && nxt == 62 {
+            toks.push(Token { kind: TokKind::TK_ARROW, text: "->", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 61 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_EQEQ, text: "==", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 33 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_BANGEQ, text: "!=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 60 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_LTEQ, text: "<=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 62 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_GTEQ, text: ">=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 38 && nxt == 38 {
+            toks.push(Token { kind: TokKind::TK_ANDAND, text: "&&", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 124 && nxt == 124 {
+            toks.push(Token { kind: TokKind::TK_OROR, text: "||", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 43 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_PLUSEQ, text: "+=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 45 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_MINUSEQ, text: "-=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 42 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_STAREQ, text: "*=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+        if ch == 47 && nxt == 61 {
+            toks.push(Token { kind: TokKind::TK_SLASHEQ, text: "/=", file: filename, line: start_line, col: start_col });
+            i = i + 2; col = col + 2; continue;
+        }
+
+        // Single-character punctuation & operators
+        if ch == 40 { toks.push(Token { kind: TokKind::TK_LPAREN, text: "(", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 41 { toks.push(Token { kind: TokKind::TK_RPAREN, text: ")", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 123 { toks.push(Token { kind: TokKind::TK_LBRACE, text: "{", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 125 { toks.push(Token { kind: TokKind::TK_RBRACE, text: "}", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 91 { toks.push(Token { kind: TokKind::TK_LBRACKET, text: "[", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 93 { toks.push(Token { kind: TokKind::TK_RBRACKET, text: "]", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 44 { toks.push(Token { kind: TokKind::TK_COMMA, text: ",", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 58 { toks.push(Token { kind: TokKind::TK_COLON, text: ":", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 59 { toks.push(Token { kind: TokKind::TK_SEMI, text: ";", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 46 { toks.push(Token { kind: TokKind::TK_DOT, text: ".", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 61 { toks.push(Token { kind: TokKind::TK_EQ, text: "=", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 60 { toks.push(Token { kind: TokKind::TK_LT, text: "<", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 62 { toks.push(Token { kind: TokKind::TK_GT, text: ">", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 43 { toks.push(Token { kind: TokKind::TK_PLUS, text: "+", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 45 { toks.push(Token { kind: TokKind::TK_MINUS, text: "-", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 42 { toks.push(Token { kind: TokKind::TK_STAR, text: "*", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 47 { toks.push(Token { kind: TokKind::TK_SLASH, text: "/", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 37 { toks.push(Token { kind: TokKind::TK_PERCENT, text: "%", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 33 { toks.push(Token { kind: TokKind::TK_BANG, text: "!", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+
+        let bad = str_from_byte(ch);
+        prog_error(p, "E0001", str_concat("Unexpected character '", str_concat(bad, "'")), filename, start_line, start_col, "remove the unexpected character");
+        i = i + 1;
+        col = col + 1;
+    }
+
+    toks.push(Token { kind: TokKind::TK_EOF, text: "", file: filename, line: line, col: col });
+    return toks;
+}

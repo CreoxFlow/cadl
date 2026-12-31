@@ -1,0 +1,11 @@
+// EXPECT ERROR: use-after-free on Pool<T>
+struct Entity {
+    id: i32,
+}
+
+fn main() {
+    let p: Pool<Entity> = Pool<Entity>();
+    p.free();
+    let n: i32 = p.len();
+    print(n);
+}

@@ -1,0 +1,50 @@
+// CADL v12 Phase 2C — Live Hot-Reloadable Meadow Gameplay & Atmosphere Controller
+// Run with: cadlc watch --hot meadow_logic.cadl --host sunlit_meadow.cadl
+// Edit day_speed, wind_strength, orbit_speed, or add fields to MeadowState while running!
+
+struct MeadowState {
+    day_hour: f32,
+    sim_time: f32,
+    day_speed: f32,
+    wind_strength: f32,
+    cam_angle: f32,
+    cam_radius: f32,
+    cam_height: f32,
+    orbit_speed: f32,
+    tick_count: i32
+}
+
+pub fn meadow_step(state: ptr, dt: f32) -> i32 {
+    let mut s = MeadowState {
+        day_hour: 7.5,          // Start at golden morning sunrise!
+        sim_time: 0.0,
+        day_speed: 0.45,        // Full 24h cycle in ~53 seconds (edit live!)
+        wind_strength: 0.8,    // Gentle rolling meadow breeze (try 0.85 for a storm!)
+        cam_angle: 0.4,
+        cam_radius: 17.5,
+        cam_height: 4.8,
+        orbit_speed: 0.14,
+        tick_count: 0
+    };
+
+    // Schema-versioned sync: preserves day_hour, sim_time & cam_angle even if you edit MeadowState!
+    hot_state_sync_in(state, 1, s);
+
+    // Live-tunable parameters (change these and save to feel instant hot-reload!)
+    s.day_speed = 0.45;
+    s.wind_strength = 0.8;
+    s.cam_radius = 17.5;
+    s.cam_height = 4.8;
+    s.orbit_speed = 0.14;
+
+    s.sim_time = s.sim_time + dt;
+    s.day_hour = s.day_hour + dt * s.day_speed;
+    if s.day_hour >= 24.0 {
+        s.day_hour = s.day_hour - 24.0;
+    }
+    s.cam_angle = s.cam_angle + dt * s.orbit_speed;
+    s.tick_count = s.tick_count + 1;
+
+    hot_state_sync_out(state, s);
+    return s.tick_count;
+}

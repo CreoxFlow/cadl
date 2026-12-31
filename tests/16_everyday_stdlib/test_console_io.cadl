@@ -1,0 +1,21 @@
+// Console Input Test (driven via piped stdin)
+
+fn main() {
+    let name = input("Name: ");
+    let choice = read_int("Choice: ");
+    let speed = read_float("Speed: ");
+    let again = read_bool("Again? ");
+    let big = read_i64();
+    let prec = read_f64();
+    let extra = read_line();
+
+    assert(name == "Lester", "input() reads line without newline");
+    assert(choice == 42, "read_int() parses integer");
+    assert(speed > 7.49 && speed < 7.51, "read_float() parses float");
+    assert(again, "read_bool() parses yes/y/true");
+    assert(big == 9000000000, "read_i64() parses 64-bit int");
+    assert(prec > 3.1415 && prec < 3.1416, "read_f64() parses double");
+    assert(extra == "hello world", "read_line() reads full line with spaces");
+
+    println(f"CONSOLE_IO_PASSED ({name}, {choice}, {big})");
+}

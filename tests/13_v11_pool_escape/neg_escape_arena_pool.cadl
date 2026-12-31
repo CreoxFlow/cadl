@@ -1,0 +1,18 @@
+// EXPECT ERROR: arena-allocated pool cannot escape its arena scope
+struct Node {
+    v: i32,
+}
+
+fn bad_arena_pool() -> pool<Node> {
+    arena tmp(65536) {
+        let p: pool<Node> = pool<Node>(16);
+        return p;
+    }
+    let fallback: pool<Node> = pool<Node>(4);
+    return fallback;
+}
+
+fn main() {
+    let p = bad_arena_pool();
+    print(p.len());
+}

@@ -1,0 +1,170 @@
+// CADL v13 Self-Hosted Compiler — Linear Ownership Pass (Use-After-Move / Use-After-Free / Double-Free)
+import "ast.cadl";
+import "typecheck.cadl";
+
+// State values in own_state map<str, i32>:
+//   0 = alive
+//   1 = moved
+//   2 = freed
+
+fn is_owned_type(t: str) -> bool {
+    return is_vec_type(t) || is_map_type(t);
+}
+
+fn own_check_use(p: Program, id: i32, own_state: map<str, i32>) {
+    if id < 0 { return; }
+    let n = p.nodes[id];
+
+    if n.kind == NodeKind::ND_IDENT {
+        if own_state.has(n.name) {
+            let st = own_state.get(n.name);
+            if st == 1 {
+                prog_error(p, "E0401", str_concat("Use of moved value '", str_concat(n.name, "'")), n.file, n.line, n.col, "value was already moved to another binding");
+            } else if st == 2 {
+                prog_error(p, "E0402", str_concat("Use of freed value '", str_concat(n.name, "'")), n.file, n.line, n.col, "value was already explicitly freed");
+            }
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_BINOP || n.kind == NodeKind::ND_INDEX {
+        own_check_use(p, n.left, own_state);
+        own_check_use(p, n.right, own_state);
+        return;
+    }
+    if n.kind == NodeKind::ND_UNARY || n.kind == NodeKind::ND_FIELD || n.kind == NodeKind::ND_CAST {
+        own_check_use(p, n.left, own_state);
+        return;
+    }
+    if n.kind == NodeKind::ND_CALL {
+        for i in 0..n.child_count {
+            own_check_use(p, p.child_ids[n.child_start + i], own_state);
+        }
+        return;
+    }
+    if n.kind == NodeKind::ND_METHOD_CALL {
+        own_check_use(p, n.left, own_state);
+        for i in 0..n.child_count {
+            own_check_use(p, p.child_ids[n.child_start + i], own_state);
+        }
+        return;
+    }
+    if n.kind == NodeKind::ND_STRUCT_LIT {
+        for i in 0..n.child_count {
+            own_check_use(p, p.lit_field_vals[n.child_start + i], own_state);
+        }
+        return;
+    }
+}
+
+fn own_check_stmt(p: Program, id: i32, own_state: map<str, i32>) {
+    if id < 0 { return; }
+    let n = p.nodes[id];
+
+    if n.kind == NodeKind::ND_BLOCK {
+        for i in 0..n.child_count {
+            own_check_stmt(p, p.child_ids[n.child_start + i], own_state);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_LET {
+        own_check_use(p, n.left, own_state);
+        let init_n = p.nodes[n.left];
+        let vt = p.node_types[id];
+        // Moving an owned local into another binding marks the source as moved
+        if init_n.kind == NodeKind::ND_IDENT && own_state.has(init_n.name) {
+            own_state.set(init_n.name, 1);
+        }
+        if is_owned_type(vt) {
+            own_state.set(n.name, 0);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_ASSIGN {
+        own_check_use(p, n.right, own_state);
+        let lhs = p.nodes[n.left];
+        if lhs.kind == NodeKind::ND_IDENT {
+            let rhs = p.nodes[n.right];
+            if rhs.kind == NodeKind::ND_IDENT && own_state.has(rhs.name) {
+                own_state.set(rhs.name, 1);
+            }
+            if own_state.has(lhs.name) {
+                own_state.set(lhs.name, 0);
+            }
+        } else {
+            own_check_use(p, n.left, own_state);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FREE {
+        let target = p.nodes[n.left];
+        if target.kind == NodeKind::ND_IDENT && own_state.has(target.name) {
+            let st = own_state.get(target.name);
+            if st == 2 {
+                prog_error(p, "E0403", str_concat("Double free of '", str_concat(target.name, "'")), n.file, n.line, n.col, "remove the duplicate free() call");
+            } else if st == 1 {
+                prog_error(p, "E0401", str_concat("Cannot free moved value '", str_concat(target.name, "'")), n.file, n.line, n.col, "");
+            } else {
+                own_state.set(target.name, 2);
+            }
+        } else {
+            own_check_use(p, n.left, own_state);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_RETURN {
+        if n.left >= 0 {
+            own_check_use(p, n.left, own_state);
+            let rn = p.nodes[n.left];
+            if rn.kind == NodeKind::ND_IDENT && own_state.has(rn.name) {
+                own_state.set(rn.name, 1);
+            }
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_IF {
+        own_check_use(p, n.left, own_state);
+        own_check_stmt(p, n.right, own_state);
+        if n.extra >= 0 {
+            own_check_stmt(p, n.extra, own_state);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_WHILE {
+        own_check_use(p, n.left, own_state);
+        own_check_stmt(p, n.right, own_state);
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_RANGE {
+        own_check_use(p, n.left, own_state);
+        own_check_use(p, n.right, own_state);
+        own_check_stmt(p, n.extra, own_state);
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_IN {
+        own_check_use(p, n.left, own_state);
+        own_check_stmt(p, n.right, own_state);
+        return;
+    }
+
+    if n.kind == NodeKind::ND_EXPR_STMT {
+        own_check_use(p, n.left, own_state);
+        return;
+    }
+}
+
+fn check_ownership(p: Program) {
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        let own_state = map<str, i32>();
+        own_check_stmt(p, fd.body_id, own_state);
+    }
+}

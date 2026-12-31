@@ -1,0 +1,541 @@
+// CADL v13 Self-Hosted Compiler — Static Type Checker & Symbol Tables
+import "ast.cadl";
+
+fn is_vec_type(t: str) -> bool {
+    return str_starts_with(t, "vec<") && str_ends_with(t, ">");
+}
+
+fn vec_elem_type(t: str) -> str {
+    return str_slice(t, 4, str_len(t) - 1);
+}
+
+fn is_map_type(t: str) -> bool {
+    return str_starts_with(t, "map<") && str_ends_with(t, ">");
+}
+
+fn map_key_type(t: str) -> str {
+    let inner = str_slice(t, 4, str_len(t) - 1);
+    let comma = str_index_of(inner, ",");
+    if comma < 0 { return "str"; }
+    return str_trim(str_slice(inner, 0, comma));
+}
+
+fn map_val_type(t: str) -> str {
+    let inner = str_slice(t, 4, str_len(t) - 1);
+    let comma = str_index_of(inner, ",");
+    if comma < 0 { return "i32"; }
+    return str_trim(str_slice(inner, comma + 1, str_len(inner)));
+}
+
+fn is_int_type(t: str) -> bool {
+    return str_eq(t, "i32") || str_eq(t, "i64") || str_eq(t, "u32") || str_eq(t, "u64");
+}
+
+fn is_float_type(t: str) -> bool {
+    return str_eq(t, "f32") || str_eq(t, "f64");
+}
+
+fn is_numeric_type(t: str) -> bool {
+    return is_int_type(t) || is_float_type(t);
+}
+
+fn types_compatible(expected: str, actual: str) -> bool {
+    if str_eq(expected, actual) { return true; }
+    if str_eq(expected, "any") || str_eq(actual, "any") { return true; }
+    if is_int_type(expected) && is_int_type(actual) { return true; }
+    if is_float_type(expected) && is_float_type(actual) { return true; }
+    return false;
+}
+
+fn is_valid_type(p: Program, t: str) -> bool {
+    if str_eq(t, "void") || str_eq(t, "bool") || str_eq(t, "str") || str_eq(t, "ptr") { return true; }
+    if is_numeric_type(t) { return true; }
+    if p.struct_map.has(t) || p.enum_map.has(t) { return true; }
+    if is_vec_type(t) {
+        return is_valid_type(p, vec_elem_type(t));
+    }
+    if is_map_type(t) {
+        return is_valid_type(p, map_key_type(t)) && is_valid_type(p, map_val_type(t));
+    }
+    return false;
+}
+
+fn builtin_ret_type(name: str) -> str {
+    // I/O & assertions
+    if str_eq(name, "println") || str_eq(name, "print") || str_eq(name, "eprint") || str_eq(name, "eprintln") { return "void"; }
+    if str_eq(name, "assert") || str_eq(name, "exit") || str_eq(name, "sleep_ms") { return "void"; }
+
+    // String & char ops
+    if str_eq(name, "str_len") || str_eq(name, "str_index_of") || str_eq(name, "str_index_of_from") || str_eq(name, "str_byte_at") { return "i32"; }
+    if str_eq(name, "str_eq") || str_eq(name, "str_contains") || str_eq(name, "str_starts_with") || str_eq(name, "str_ends_with") { return "bool"; }
+    if str_eq(name, "char_is_alpha") || str_eq(name, "char_is_digit") || str_eq(name, "char_is_alnum") || str_eq(name, "char_is_space") || str_eq(name, "char_is_hex") { return "bool"; }
+    if str_eq(name, "str_concat") || str_eq(name, "str_slice") || str_eq(name, "str_trim") || str_eq(name, "str_replace") || str_eq(name, "str_from_byte") || str_eq(name, "str_to_upper") || str_eq(name, "str_to_lower") { return "str"; }
+    if str_eq(name, "str_split") { return "vec<str>"; }
+    if str_eq(name, "to_str") || str_eq(name, "i32_to_str") || str_eq(name, "i64_to_str") || str_eq(name, "f32_to_str") || str_eq(name, "f64_to_str") || str_eq(name, "bool_to_str") { return "str"; }
+    if str_eq(name, "str_to_i32") { return "i32"; }
+    if str_eq(name, "str_to_i64") { return "i64"; }
+    if str_eq(name, "str_to_f32") { return "f32"; }
+
+    // Filesystem & Path
+    if str_eq(name, "file_exists") || str_eq(name, "file_write") || str_eq(name, "file_delete") || str_eq(name, "file_copy") || str_eq(name, "file_rename") { return "bool"; }
+    if str_eq(name, "dir_create") || str_eq(name, "dir_create_all") || str_eq(name, "dir_delete") || str_eq(name, "fs_is_file") || str_eq(name, "fs_is_dir") { return "bool"; }
+    if str_eq(name, "file_read") || str_eq(name, "fs_temp_dir") || str_eq(name, "cwd") { return "str"; }
+    if str_eq(name, "file_size") || str_eq(name, "file_mtime") { return "i64"; }
+    if str_eq(name, "path_join") || str_eq(name, "path_dirname") || str_eq(name, "path_basename") || str_eq(name, "path_ext") || str_eq(name, "path_stem") || str_eq(name, "path_normalize") || str_eq(name, "path_abs") { return "str"; }
+    if str_eq(name, "path_is_abs") { return "bool"; }
+
+    // Process, Env & CLI
+    if str_eq(name, "arg_count") || str_eq(name, "proc_run") || str_eq(name, "proc_exec_args") { return "i32"; }
+    if str_eq(name, "arg_get") || str_eq(name, "env_get") || str_eq(name, "which") || str_eq(name, "proc_exec") { return "str"; }
+    if str_eq(name, "args_all") { return "vec<str>"; }
+    if str_eq(name, "env_has") || str_eq(name, "env_set") { return "bool"; }
+
+    // StringBuilder
+    if str_eq(name, "sb_new") || str_eq(name, "sb_with_cap") { return "ptr"; }
+    if str_eq(name, "sb_push") || str_eq(name, "sb_push_line") || str_eq(name, "sb_push_byte") || str_eq(name, "sb_push_i32") || str_eq(name, "sb_push_i64") || str_eq(name, "sb_clear") || str_eq(name, "sb_free") { return "void"; }
+    if str_eq(name, "sb_len") { return "i32"; }
+    if str_eq(name, "sb_to_str") { return "str"; }
+
+    // Math & Time
+    if str_eq(name, "time_ms") { return "i64"; }
+    if str_eq(name, "time_now") || str_eq(name, "sin") || str_eq(name, "cos") || str_eq(name, "sqrt") || str_eq(name, "fabs") || str_eq(name, "floor") || str_eq(name, "ceil") { return "f32"; }
+    if str_eq(name, "abs") || str_eq(name, "min") || str_eq(name, "max") { return "i32"; }
+
+    return "";
+}
+
+fn tc_lookup_field(p: Program, struct_name: str, field_name: str) -> str {
+    if !p.struct_map.has(struct_name) { return ""; }
+    let sidx = p.struct_map.get(struct_name);
+    let sd = p.structs[sidx];
+    for i in 0..sd.field_count {
+        let fd = p.struct_fields[sd.field_start + i];
+        if str_eq(fd.name, field_name) {
+            return fd.type_name;
+        }
+    }
+    return "";
+}
+
+fn tc_env_lookup(names: vec<str>, types: vec<str>, name: str) -> str {
+    let i = names.len - 1;
+    while i >= 0 {
+        if str_eq(names[i], name) {
+            return types[i];
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>) -> str {
+    let n = p.nodes[id];
+    let t = "void";
+
+    if n.kind == NodeKind::ND_INT_LIT {
+        t = "i32";
+    } else if n.kind == NodeKind::ND_FLOAT_LIT {
+        t = "f32";
+    } else if n.kind == NodeKind::ND_STR_LIT {
+        t = "str";
+    } else if n.kind == NodeKind::ND_BOOL_LIT {
+        t = "bool";
+    } else if n.kind == NodeKind::ND_VEC_ALLOC {
+        if !is_valid_type(p, n.type_name) {
+            prog_error(p, "E0203", str_concat("Unknown element type '", str_concat(n.type_name, "' in vec<T>()")), n.file, n.line, n.col, "");
+        }
+        t = str_concat("vec<", str_concat(n.type_name, ">"));
+    } else if n.kind == NodeKind::ND_MAP_ALLOC {
+        if !is_valid_type(p, n.name) {
+            prog_error(p, "E0203", str_concat("Unknown key type '", str_concat(n.name, "' in map<K,V>()")), n.file, n.line, n.col, "");
+        }
+        if !is_valid_type(p, n.text) {
+            prog_error(p, "E0203", str_concat("Unknown value type '", str_concat(n.text, "' in map<K,V>()")), n.file, n.line, n.col, "");
+        }
+        t = n.type_name;
+    } else if n.kind == NodeKind::ND_ENUM_LIT {
+        if !p.enum_map.has(n.name) {
+            prog_error(p, "E0203", str_concat("Unknown enum '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+            t = "any";
+        } else {
+            let eidx = p.enum_map.get(n.name);
+            let ed = p.enums[eidx];
+            let found = false;
+            for i in 0..ed.var_count {
+                if str_eq(p.enum_variants[ed.var_start + i], n.text) {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                prog_error(p, "E0204", str_concat("Enum '", str_concat(n.name, str_concat("' has no variant '", str_concat(n.text, "'")))), n.file, n.line, n.col, "");
+            }
+            t = n.name;
+        }
+    } else if n.kind == NodeKind::ND_STRUCT_LIT {
+        if !p.struct_map.has(n.name) {
+            prog_error(p, "E0203", str_concat("Unknown struct '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+            t = "any";
+        } else {
+            for i in 0..n.child_count {
+                let fname = p.lit_field_names[n.child_start + i];
+                let fval = p.lit_field_vals[n.child_start + i];
+                let actual = tc_expr(p, fval, env_names, env_types);
+                let expected = tc_lookup_field(p, n.name, fname);
+                if str_len(expected) == 0 {
+                    prog_error(p, "E0204", str_concat("Struct '", str_concat(n.name, str_concat("' has no field '", str_concat(fname, "'")))), n.file, n.line, n.col, "");
+                } else if !types_compatible(expected, actual) {
+                    prog_error(p, "E0301", str_concat("Field '", str_concat(fname, str_concat("' expects ", str_concat(expected, str_concat(", got ", actual))))), n.file, n.line, n.col, "");
+                }
+            }
+            t = n.name;
+        }
+    } else if n.kind == NodeKind::ND_IDENT {
+        let vt = tc_env_lookup(env_names, env_types, n.name);
+        if str_len(vt) > 0 {
+            t = vt;
+        } else if p.const_map.has(n.name) {
+            let cidx = p.const_map.get(n.name);
+            t = p.consts[cidx].type_name;
+        } else {
+            prog_error(p, "E0201", str_concat("Undefined variable '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+            t = "any";
+        }
+    } else if n.kind == NodeKind::ND_UNARY {
+        let ot = tc_expr(p, n.left, env_names, env_types);
+        if str_eq(n.op, "!") {
+            t = "bool";
+        } else {
+            t = ot;
+        }
+    } else if n.kind == NodeKind::ND_CAST {
+        tc_expr(p, n.left, env_names, env_types);
+        if !is_valid_type(p, n.type_name) {
+            prog_error(p, "E0203", str_concat("Unknown cast target type '", str_concat(n.type_name, "'")), n.file, n.line, n.col, "");
+        }
+        t = n.type_name;
+    } else if n.kind == NodeKind::ND_BINOP {
+        let lt = tc_expr(p, n.left, env_names, env_types);
+        let rt = tc_expr(p, n.right, env_names, env_types);
+        if str_eq(n.op, "&&") || str_eq(n.op, "||") || str_eq(n.op, "==") || str_eq(n.op, "!=") || str_eq(n.op, "<") || str_eq(n.op, "<=") || str_eq(n.op, ">") || str_eq(n.op, ">=") {
+            t = "bool";
+        } else {
+            if str_eq(lt, "i64") || str_eq(rt, "i64") { t = "i64"; }
+            else if str_eq(lt, "f64") || str_eq(rt, "f64") { t = "f64"; }
+            else if str_eq(lt, "f32") || str_eq(rt, "f32") { t = "f32"; }
+            else { t = lt; }
+        }
+    } else if n.kind == NodeKind::ND_FIELD {
+        let ot = tc_expr(p, n.left, env_names, env_types);
+        if is_vec_type(ot) && (str_eq(n.name, "len") || str_eq(n.name, "cap")) {
+            t = "i32";
+        } else if is_map_type(ot) && str_eq(n.name, "len") {
+            t = "i32";
+        } else {
+            let ft = tc_lookup_field(p, ot, n.name);
+            if str_len(ft) == 0 {
+                if !str_eq(ot, "any") {
+                    prog_error(p, "E0204", str_concat("Type '", str_concat(ot, str_concat("' has no field '", str_concat(n.name, "'")))), n.file, n.line, n.col, "");
+                }
+                t = "any";
+            } else {
+                t = ft;
+            }
+        }
+    } else if n.kind == NodeKind::ND_INDEX {
+        let ot = tc_expr(p, n.left, env_names, env_types);
+        tc_expr(p, n.right, env_names, env_types);
+        if is_vec_type(ot) {
+            t = vec_elem_type(ot);
+        } else if is_map_type(ot) {
+            t = map_val_type(ot);
+        } else {
+            if !str_eq(ot, "any") {
+                prog_error(p, "E0301", str_concat("Cannot index into non-collection type '", str_concat(ot, "'")), n.file, n.line, n.col, "");
+            }
+            t = "any";
+        }
+    } else if n.kind == NodeKind::ND_CALL {
+        let arg_types = vec<str>();
+        for i in 0..n.child_count {
+            let aid = p.child_ids[n.child_start + i];
+            arg_types.push(tc_expr(p, aid, env_names, env_types));
+        }
+        if p.fn_map.has(n.name) {
+            let fidx = p.fn_map.get(n.name);
+            let fd = p.fns[fidx];
+            if n.child_count != fd.param_count {
+                prog_error(p, "E0302", str_concat("Function '", str_concat(n.name, str_concat("' expects ", str_concat(to_str(fd.param_count), str_concat(" argument(s), got ", to_str(n.child_count)))))), n.file, n.line, n.col, "");
+            } else {
+                for i in 0..fd.param_count {
+                    let expected = p.fn_params[fd.param_start + i].type_name;
+                    let actual = arg_types[i];
+                    if !types_compatible(expected, actual) {
+                        prog_error(p, "E0301", str_concat("Argument ", str_concat(to_str(i + 1), str_concat(" of '", str_concat(n.name, str_concat("' expects ", str_concat(expected, str_concat(", got ", actual))))))), n.file, n.line, n.col, "");
+                    }
+                }
+            }
+            t = fd.ret_type;
+        } else {
+            let bt = builtin_ret_type(n.name);
+            if str_len(bt) > 0 {
+                t = bt;
+            } else {
+                prog_error(p, "E0202", str_concat("Undefined function '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+                t = "any";
+            }
+        }
+    } else if n.kind == NodeKind::ND_METHOD_CALL {
+        let recv_t = tc_expr(p, n.left, env_names, env_types);
+        for i in 0..n.child_count {
+            let aid = p.child_ids[n.child_start + i];
+            tc_expr(p, aid, env_names, env_types);
+        }
+        if is_vec_type(recv_t) {
+            let elem = vec_elem_type(recv_t);
+            if str_eq(n.name, "push") || str_eq(n.name, "clear") || str_eq(n.name, "reserve") || str_eq(n.name, "extend") || str_eq(n.name, "reverse") {
+                t = "void";
+            } else if str_eq(n.name, "pop") || str_eq(n.name, "first") || str_eq(n.name, "last") || str_eq(n.name, "remove") || str_eq(n.name, "swap_remove") {
+                t = elem;
+            } else if str_eq(n.name, "is_empty") {
+                t = "bool";
+            } else {
+                prog_error(p, "E0204", str_concat("Unknown vec method '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+                t = "any";
+            }
+        } else if is_map_type(recv_t) {
+            let kt = map_key_type(recv_t);
+            let vt = map_val_type(recv_t);
+            if str_eq(n.name, "set") || str_eq(n.name, "clear") {
+                t = "void";
+            } else if str_eq(n.name, "get") || str_eq(n.name, "get_or") {
+                t = vt;
+            } else if str_eq(n.name, "has") || str_eq(n.name, "del") || str_eq(n.name, "is_empty") {
+                t = "bool";
+            } else if str_eq(n.name, "keys") {
+                t = str_concat("vec<", str_concat(kt, ">"));
+            } else if str_eq(n.name, "values") {
+                t = str_concat("vec<", str_concat(vt, ">"));
+            } else {
+                prog_error(p, "E0204", str_concat("Unknown map method '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+                t = "any";
+            }
+        } else {
+            prog_error(p, "E0204", str_concat("Unknown method '", str_concat(n.name, str_concat("' on type '", str_concat(recv_t, "'")))), n.file, n.line, n.col, "");
+            t = "any";
+        }
+    }
+
+    p.node_types[id] = t;
+    return t;
+}
+
+fn tc_stmt(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, ret_type: str) {
+    let n = p.nodes[id];
+
+    if n.kind == NodeKind::ND_BLOCK {
+        let saved = env_names.len;
+        for i in 0..n.child_count {
+            let sid = p.child_ids[n.child_start + i];
+            tc_stmt(p, sid, env_names, env_types, ret_type);
+        }
+        while env_names.len > saved {
+            env_names.pop();
+            env_types.pop();
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_LET {
+        let init_t = tc_expr(p, n.left, env_names, env_types);
+        let var_t = init_t;
+        if str_len(n.type_name) > 0 {
+            if !is_valid_type(p, n.type_name) {
+                prog_error(p, "E0203", str_concat("Unknown type '", str_concat(n.type_name, "'")), n.file, n.line, n.col, "");
+            } else if !types_compatible(n.type_name, init_t) {
+                prog_error(p, "E0301", str_concat("Cannot assign ", str_concat(init_t, str_concat(" to variable '", str_concat(n.name, str_concat("' of type ", n.type_name))))), n.file, n.line, n.col, "");
+            }
+            var_t = n.type_name;
+        }
+        p.node_types[id] = var_t;
+        env_names.push(n.name);
+        env_types.push(var_t);
+        return;
+    }
+
+    if n.kind == NodeKind::ND_ASSIGN {
+        let lt = tc_expr(p, n.left, env_names, env_types);
+        let rt = tc_expr(p, n.right, env_names, env_types);
+        if !types_compatible(lt, rt) {
+            prog_error(p, "E0301", str_concat("Type mismatch in assignment: cannot assign ", str_concat(rt, str_concat(" to ", lt))), n.file, n.line, n.col, "");
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_IF {
+        let ct = tc_expr(p, n.left, env_names, env_types);
+        if !str_eq(ct, "bool") && !str_eq(ct, "any") {
+            prog_error(p, "E0301", str_concat("If condition must be bool, got ", ct), n.file, n.line, n.col, "");
+        }
+        tc_stmt(p, n.right, env_names, env_types, ret_type);
+        if n.extra >= 0 {
+            tc_stmt(p, n.extra, env_names, env_types, ret_type);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_WHILE {
+        let ct = tc_expr(p, n.left, env_names, env_types);
+        if !str_eq(ct, "bool") && !str_eq(ct, "any") {
+            prog_error(p, "E0301", str_concat("While condition must be bool, got ", ct), n.file, n.line, n.col, "");
+        }
+        tc_stmt(p, n.right, env_names, env_types, ret_type);
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_RANGE {
+        tc_expr(p, n.left, env_names, env_types);
+        tc_expr(p, n.right, env_names, env_types);
+        let saved = env_names.len;
+        env_names.push(n.name);
+        env_types.push("i32");
+        tc_stmt(p, n.extra, env_names, env_types, ret_type);
+        while env_names.len > saved {
+            env_names.pop();
+            env_types.pop();
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_IN {
+        let iter_t = tc_expr(p, n.left, env_names, env_types);
+        let elem_t = "any";
+        if is_vec_type(iter_t) {
+            elem_t = vec_elem_type(iter_t);
+        } else if !str_eq(iter_t, "any") {
+            prog_error(p, "E0301", str_concat("Cannot iterate over non-vec type '", str_concat(iter_t, "'")), n.file, n.line, n.col, "");
+        }
+        p.node_types[id] = elem_t;
+        let saved = env_names.len;
+        env_names.push(n.name);
+        env_types.push(elem_t);
+        tc_stmt(p, n.right, env_names, env_types, ret_type);
+        while env_names.len > saved {
+            env_names.pop();
+            env_types.pop();
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_RETURN {
+        if n.left >= 0 {
+            let rt = tc_expr(p, n.left, env_names, env_types);
+            if !types_compatible(ret_type, rt) {
+                prog_error(p, "E0301", str_concat("Return type mismatch: expected ", str_concat(ret_type, str_concat(", got ", rt))), n.file, n.line, n.col, "");
+            }
+        } else {
+            if !str_eq(ret_type, "void") {
+                prog_error(p, "E0301", str_concat("Missing return value for function returning ", ret_type), n.file, n.line, n.col, "");
+            }
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FREE {
+        tc_expr(p, n.left, env_names, env_types);
+        return;
+    }
+
+    if n.kind == NodeKind::ND_EXPR_STMT {
+        tc_expr(p, n.left, env_names, env_types);
+        return;
+    }
+}
+
+fn typecheck_program(p: Program) {
+    // 1. Register enums
+    for i in 0..p.enums.len {
+        let ed = p.enums[i];
+        if p.enum_map.has(ed.name) {
+            prog_error(p, "E0104", str_concat("Duplicate enum '", str_concat(ed.name, "'")), ed.file, ed.line, ed.col, "");
+        } else {
+            p.enum_map.set(ed.name, i);
+        }
+    }
+
+    // 2. Register structs
+    for i in 0..p.structs.len {
+        let sd = p.structs[i];
+        if p.struct_map.has(sd.name) {
+            prog_error(p, "E0104", str_concat("Duplicate struct '", str_concat(sd.name, "'")), sd.file, sd.line, sd.col, "");
+        } else {
+            p.struct_map.set(sd.name, i);
+        }
+    }
+
+    // 3. Register consts
+    for i in 0..p.consts.len {
+        let cd = p.consts[i];
+        if p.const_map.has(cd.name) {
+            prog_error(p, "E0104", str_concat("Duplicate const '", str_concat(cd.name, "'")), cd.file, cd.line, cd.col, "");
+        } else {
+            p.const_map.set(cd.name, i);
+        }
+    }
+
+    // 4. Register functions
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        if p.fn_map.has(fd.name) {
+            prog_error(p, "E0104", str_concat("Duplicate function '", str_concat(fd.name, "'")), fd.file, fd.line, fd.col, "");
+        } else {
+            p.fn_map.set(fd.name, i);
+        }
+    }
+
+    // 5. Validate struct fields
+    for i in 0..p.structs.len {
+        let sd = p.structs[i];
+        for j in 0..sd.field_count {
+            let fd = p.struct_fields[sd.field_start + j];
+            if !is_valid_type(p, fd.type_name) {
+                prog_error(p, "E0203", str_concat("Unknown field type '", str_concat(fd.type_name, str_concat("' in struct ", sd.name))), sd.file, sd.line, sd.col, "");
+            }
+        }
+    }
+
+    // 6. Typecheck const expressions
+    let empty_n = vec<str>();
+    let empty_t = vec<str>();
+    for i in 0..p.consts.len {
+        let cd = p.consts[i];
+        let actual = tc_expr(p, cd.expr_id, empty_n, empty_t);
+        if !types_compatible(cd.type_name, actual) {
+            prog_error(p, "E0301", str_concat("Const '", str_concat(cd.name, str_concat("' expects ", str_concat(cd.type_name, str_concat(", got ", actual))))), cd.file, cd.line, cd.col, "");
+        }
+    }
+
+    // 7. Typecheck function bodies
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        let env_n = vec<str>();
+        let env_t = vec<str>();
+        for j in 0..fd.param_count {
+            let pm = p.fn_params[fd.param_start + j];
+            if !is_valid_type(p, pm.type_name) {
+                prog_error(p, "E0203", str_concat("Unknown parameter type '", str_concat(pm.type_name, "'")), fd.file, fd.line, fd.col, "");
+            }
+            env_n.push(pm.name);
+            env_t.push(pm.type_name);
+        }
+        if !is_valid_type(p, fd.ret_type) {
+            prog_error(p, "E0203", str_concat("Unknown return type '", str_concat(fd.ret_type, "'")), fd.file, fd.line, fd.col, "");
+        }
+        tc_stmt(p, fd.body_id, env_n, env_t, fd.ret_type);
+    }
+
+    // 8. Require main()
+    if !p.fn_map.has("main") {
+        prog_error(p, "E0312", "Program is missing an entry point 'fn main()'", "", 0, 0, "add 'fn main() -> i32 { return 0; }'");
+    }
+}
