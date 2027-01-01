@@ -99,10 +99,14 @@ int main() {{
 }}
 ''')
         host_bin = os.path.join(td, "ue_host.exe" if IS_WIN else "ue_host")
-        cxx = "g++"
-        cmd = [cxx, "-std=c++17", "-O2", f"-I{td}", cpp_host, lib_path, "-o", host_bin]
-        if not IS_WIN:
-            cmd.append("-lm")
+        cc_env = os.environ.get("CADL_CC", "").lower()
+        if IS_WIN and (cc_env == "cl" or cc_env.endswith("cl.exe")):
+            cmd = ["cl", "/nologo", "/std:c++17", "/EHsc", "/O2", f"/I{td}", cpp_host, lib_path, f"/Fe:{host_bin}"]
+        else:
+            cxx = "g++"
+            cmd = [cxx, "-std=c++17", "-O2", f"-I{td}", cpp_host, lib_path, "-o", host_bin]
+            if not IS_WIN:
+                cmd.append("-lm")
         run(cmd, cwd=td)
         out_host = run([host_bin], cwd=td).stdout.strip()
         assert "CPP_HOST_OK tick=11 dot=32.0" in out_host, f"Unexpected C++ host output: {out_host}"

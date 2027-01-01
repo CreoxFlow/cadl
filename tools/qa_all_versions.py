@@ -290,7 +290,7 @@ def main():
     print("[1/5] Toolchain, Version Banner & Packaging")
     if native:
         rc, out, dt = run_cmd([native, "--version"])
-        qa.record("Toolchain", "Native compiler reports v16.0.0", "PASS" if (rc == 0 and "15.0.0" in out) else "FAIL", dt, out)
+        qa.record("Toolchain", "Native compiler reports v16.0.0", "PASS" if (rc == 0 and "16.0.0" in out) else "FAIL", dt, out)
     else:
         qa.record("Toolchain", "Native compiler binary present", "FAIL", 0, "Build cadlc_native first")
 
@@ -335,7 +335,7 @@ def main():
                 rc, out, dt = run_cmd([sys.executable, sp], cwd=os.path.dirname(sp))
                 qa.record("Core v13-v14", label, "PASS" if rc == 0 else "FAIL", dt, out)
 
-    print("\n[4/5] CADL v15.0.0 Suites (v15A Math/SoA, v15B Shaders, v15C @persist, v15D Meadow v2)")
+    print("\n[4/5] CADL v15-v16 Suites (v15A Math/SoA, v15B Shaders, v15C @persist, v15D Meadow v2)")
     v15_suites = [
         ("v15A First-Class Math, Swizzles, Auto-SIMD SoA & bench", "tests/22_v15_math_soa/run_v15a_tests.py"),
         ("v15B Unified @vertex/@fragment & GLSL 330/ES300", "tests/23_v15_shaders/run_v15b_tests.py"),
