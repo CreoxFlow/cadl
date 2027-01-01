@@ -1,0 +1,55 @@
+// cadl-scene v1.0.0 — Official CADL Scene Stack, Transitions & Fixed-Timestep Package
+
+import "c:../include/cadl_scene.h";
+
+extern fn cadl_scene_reset();
+extern fn cadl_scene_register(name: str) -> i32;
+extern fn cadl_scene_find(name: str) -> i32;
+extern fn cadl_scene_name(id: i32) -> str;
+extern fn cadl_scene_push(id: i32) -> i32;
+extern fn cadl_scene_pop() -> i32;
+extern fn cadl_scene_replace(id: i32) -> i32;
+extern fn cadl_scene_current() -> i32;
+extern fn cadl_scene_depth() -> i32;
+extern fn cadl_scene_at(stack_idx: i32) -> i32;
+extern fn cadl_scene_just_entered() -> i32;
+extern fn cadl_scene_just_exited() -> i32;
+extern fn cadl_scene_is_paused_underneath(id: i32) -> i32;
+extern fn cadl_scene_transition_to(target_id: i32, duration_sec: f32);
+extern fn cadl_scene_update(frame_dt: f32);
+extern fn cadl_scene_fade_alpha() -> f32;
+extern fn cadl_scene_is_transitioning() -> i32;
+extern fn cadl_scene_step_begin(frame_dt: f32, fixed_dt: f32, max_steps: i32) -> i32;
+extern fn cadl_scene_interp_alpha() -> f32;
+extern fn cadl_scene_tick_count() -> i32;
+extern fn cadl_scene_export_state() -> str;
+extern fn cadl_scene_import_state(blob: str) -> i32;
+
+pub fn scene_reset() { cadl_scene_reset(); }
+pub fn scene_register(name: str) -> i32 { return cadl_scene_register(name); }
+pub fn scene_find(name: str) -> i32 { return cadl_scene_find(name); }
+pub fn scene_name(id: i32) -> str { return cadl_scene_name(id); }
+
+pub fn scene_push(id: i32) -> bool { return cadl_scene_push(id) != 0; }
+pub fn scene_pop() -> i32 { return cadl_scene_pop(); }
+pub fn scene_replace(id: i32) -> bool { return cadl_scene_replace(id) != 0; }
+pub fn scene_current() -> i32 { return cadl_scene_current(); }
+pub fn scene_depth() -> i32 { return cadl_scene_depth(); }
+pub fn scene_at(stack_idx: i32) -> i32 { return cadl_scene_at(stack_idx); }
+pub fn scene_just_entered() -> bool { return cadl_scene_just_entered() != 0; }
+pub fn scene_just_exited() -> bool { return cadl_scene_just_exited() != 0; }
+pub fn scene_is_paused_underneath(id: i32) -> bool { return cadl_scene_is_paused_underneath(id) != 0; }
+
+pub fn scene_transition_to(target_id: i32, duration_sec: f32) { cadl_scene_transition_to(target_id, duration_sec); }
+pub fn scene_update(frame_dt: f32) { cadl_scene_update(frame_dt); }
+pub fn scene_fade_alpha() -> f32 { return cadl_scene_fade_alpha(); }
+pub fn scene_is_transitioning() -> bool { return cadl_scene_is_transitioning() != 0; }
+
+pub fn scene_step_begin(frame_dt: f32, fixed_dt: f32, max_steps: i32) -> i32 {
+    return cadl_scene_step_begin(frame_dt, fixed_dt, max_steps);
+}
+pub fn scene_interp_alpha() -> f32 { return cadl_scene_interp_alpha(); }
+pub fn scene_tick_count() -> i32 { return cadl_scene_tick_count(); }
+
+pub fn scene_export_state() -> str { return cadl_scene_export_state(); }
+pub fn scene_import_state(blob: str) -> bool { return cadl_scene_import_state(blob) != 0; }

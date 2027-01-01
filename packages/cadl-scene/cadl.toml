@@ -1,0 +1,5 @@
+[package]
+name = "cadl-scene"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Scene and state stack (Title, Gameplay, Pause, GameOver) with fade transitions, fixed-timestep loop hooks, and @persist hot-reload boundaries"

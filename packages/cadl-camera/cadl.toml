@@ -1,0 +1,5 @@
+[package]
+name = "cadl-camera"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Drop-in 2D follow and 3D FPS/orbit/top-down cameras with smooth damping, trauma screen shake, frustum culling, and screen-to-world raycasts"

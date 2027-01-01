@@ -1,0 +1,71 @@
+// cadl-camera v1.0.0 — Official CADL 2D/3D Camera, Shake, Frustum & Raycast Package
+
+import "c:../include/cadl_camera.h";
+
+extern fn cadl_cam_reset();
+extern fn cadl_cam_create(mode: i32, fov_deg: f32, aspect: f32, near_z: f32, far_z: f32) -> i32;
+extern fn cadl_cam_set_pos(id: i32, x: f32, y: f32, z: f32);
+extern fn cadl_cam_set_target(id: i32, x: f32, y: f32, z: f32);
+extern fn cadl_cam_set_angles(id: i32, yaw_rad: f32, pitch_rad: f32);
+extern fn cadl_cam_look_delta(id: i32, dyaw: f32, dpitch: f32);
+extern fn cadl_cam_set_orbit(id: i32, distance: f32, yaw_rad: f32, pitch_rad: f32);
+extern fn cadl_cam_set_damping(id: i32, smoothing: f32);
+extern fn cadl_cam_set_zoom(id: i32, zoom: f32);
+extern fn cadl_cam_add_trauma(id: i32, trauma: f32);
+extern fn cadl_cam_set_shake_params(id: i32, max_offset: f32, decay_rate: f32);
+extern fn cadl_cam_update(id: i32, dt: f32);
+extern fn cadl_cam_pos_x(id: i32) -> f32;
+extern fn cadl_cam_pos_y(id: i32) -> f32;
+extern fn cadl_cam_pos_z(id: i32) -> f32;
+extern fn cadl_cam_fwd_x(id: i32) -> f32;
+extern fn cadl_cam_fwd_y(id: i32) -> f32;
+extern fn cadl_cam_fwd_z(id: i32) -> f32;
+extern fn cadl_cam_shake_offset_x(id: i32) -> f32;
+extern fn cadl_cam_shake_offset_y(id: i32) -> f32;
+extern fn cadl_cam_trauma(id: i32) -> f32;
+extern fn cadl_cam_sphere_in_frustum(id: i32, cx: f32, cy: f32, cz: f32, radius: f32) -> i32;
+extern fn cadl_cam_aabb_in_frustum(id: i32, min_x: f32, min_y: f32, min_z: f32, max_x: f32, max_y: f32, max_z: f32) -> i32;
+extern fn cadl_cam_screen_ray(id: i32, sx: f32, sy: f32, vw: f32, vh: f32);
+extern fn cadl_cam_ray_ox() -> f32;
+extern fn cadl_cam_ray_oy() -> f32;
+extern fn cadl_cam_ray_oz() -> f32;
+extern fn cadl_cam_ray_dx() -> f32;
+extern fn cadl_cam_ray_dy() -> f32;
+extern fn cadl_cam_ray_dz() -> f32;
+
+pub fn cam_reset() { cadl_cam_reset(); }
+pub fn cam_create_2d(aspect: f32) -> i32 { return cadl_cam_create(0, 60.0, aspect, 0.1, 100.0); }
+pub fn cam_create_fps(fov_deg: f32, aspect: f32, near_z: f32, far_z: f32) -> i32 { return cadl_cam_create(1, fov_deg, aspect, near_z, far_z); }
+pub fn cam_create_orbit(fov_deg: f32, aspect: f32, near_z: f32, far_z: f32) -> i32 { return cadl_cam_create(2, fov_deg, aspect, near_z, far_z); }
+pub fn cam_create_topdown(fov_deg: f32, aspect: f32, near_z: f32, far_z: f32) -> i32 { return cadl_cam_create(3, fov_deg, aspect, near_z, far_z); }
+
+pub fn cam_set_pos(id: i32, p: vec3) { cadl_cam_set_pos(id, p.x, p.y, p.z); }
+pub fn cam_set_target(id: i32, t: vec3) { cadl_cam_set_target(id, t.x, t.y, t.z); }
+pub fn cam_set_angles(id: i32, yaw_rad: f32, pitch_rad: f32) { cadl_cam_set_angles(id, yaw_rad, pitch_rad); }
+pub fn cam_look_delta(id: i32, dyaw: f32, dpitch: f32) { cadl_cam_look_delta(id, dyaw, dpitch); }
+pub fn cam_set_orbit(id: i32, dist: f32, yaw_rad: f32, pitch_rad: f32) { cadl_cam_set_orbit(id, dist, yaw_rad, pitch_rad); }
+pub fn cam_set_damping(id: i32, smoothing: f32) { cadl_cam_set_damping(id, smoothing); }
+pub fn cam_set_zoom(id: i32, zoom: f32) { cadl_cam_set_zoom(id, zoom); }
+pub fn cam_add_trauma(id: i32, trauma: f32) { cadl_cam_add_trauma(id, trauma); }
+pub fn cam_set_shake_params(id: i32, max_offset: f32, decay_rate: f32) { cadl_cam_set_shake_params(id, max_offset, decay_rate); }
+pub fn cam_update(id: i32, dt: f32) { cadl_cam_update(id, dt); }
+
+pub fn cam_pos(id: i32) -> vec3 { return vec3(cadl_cam_pos_x(id), cadl_cam_pos_y(id), cadl_cam_pos_z(id)); }
+pub fn cam_forward(id: i32) -> vec3 { return vec3(cadl_cam_fwd_x(id), cadl_cam_fwd_y(id), cadl_cam_fwd_z(id)); }
+pub fn cam_shake_offset(id: i32) -> vec2 { return vec2(cadl_cam_shake_offset_x(id), cadl_cam_shake_offset_y(id)); }
+pub fn cam_trauma(id: i32) -> f32 { return cadl_cam_trauma(id); }
+
+pub fn cam_sphere_visible(id: i32, center: vec3, radius: f32) -> bool {
+    return cadl_cam_sphere_in_frustum(id, center.x, center.y, center.z, radius) != 0;
+}
+pub fn cam_aabb_visible(id: i32, min_p: vec3, max_p: vec3) -> bool {
+    return cadl_cam_aabb_in_frustum(id, min_p.x, min_p.y, min_p.z, max_p.x, max_p.y, max_p.z) != 0;
+}
+pub fn cam_screen_ray_dir(id: i32, screen_pos: vec2, viewport: vec2) -> vec3 {
+    cadl_cam_screen_ray(id, screen_pos.x, screen_pos.y, viewport.x, viewport.y);
+    return vec3(cadl_cam_ray_dx(), cadl_cam_ray_dy(), cadl_cam_ray_dz());
+}
+pub fn cam_screen_ray_origin(id: i32, screen_pos: vec2, viewport: vec2) -> vec3 {
+    cadl_cam_screen_ray(id, screen_pos.x, screen_pos.y, viewport.x, viewport.y);
+    return vec3(cadl_cam_ray_ox(), cadl_cam_ray_oy(), cadl_cam_ray_oz());
+}

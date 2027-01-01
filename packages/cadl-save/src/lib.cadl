@@ -1,0 +1,83 @@
+// cadl-save v1.0.0 — Official CADL Save Slots, JSON/Binary Serialization & Migration Package
+
+import "c:../include/cadl_save.h";
+
+extern fn cadl_save_begin(schema_version: i32);
+extern fn cadl_save_set_version(schema_version: i32);
+extern fn cadl_save_version() -> i32;
+extern fn cadl_save_key_count() -> i32;
+extern fn cadl_save_has_key(key: str) -> i32;
+extern fn cadl_save_set_int(key: str, val: i32);
+extern fn cadl_save_set_float(key: str, val: f32);
+extern fn cadl_save_set_bool(key: str, val: i32);
+extern fn cadl_save_set_str(key: str, val: str);
+extern fn cadl_save_set_vec3(key: str, x: f32, y: f32, z: f32);
+extern fn cadl_save_get_int(key: str, def_val: i32) -> i32;
+extern fn cadl_save_get_float(key: str, def_val: f32) -> f32;
+extern fn cadl_save_get_bool(key: str, def_val: i32) -> i32;
+extern fn cadl_save_get_str(key: str, def_val: str) -> str;
+extern fn cadl_save_get_vec3_x(key: str, def_val: f32) -> f32;
+extern fn cadl_save_get_vec3_y(key: str, def_val: f32) -> f32;
+extern fn cadl_save_get_vec3_z(key: str, def_val: f32) -> f32;
+extern fn cadl_save_migrate_rename(old_key: str, new_key: str) -> i32;
+extern fn cadl_save_migrate_remove(key: str) -> i32;
+extern fn cadl_save_migrate_default_int(key: str, def_val: i32);
+extern fn cadl_save_migrate_default_float(key: str, def_val: f32);
+extern fn cadl_save_migrate_default_str(key: str, def_val: str);
+extern fn cadl_save_write_json(path: str) -> i32;
+extern fn cadl_save_load_json(path: str) -> i32;
+extern fn cadl_save_write_binary(path: str, compress: i32) -> i32;
+extern fn cadl_save_load_binary(path: str) -> i32;
+extern fn cadl_save_last_bytes_written() -> i32;
+extern fn cadl_save_slot_path(dir: str, slot: i32, ext: str) -> str;
+extern fn cadl_save_slot_exists(dir: str, slot: i32, ext: str) -> i32;
+extern fn cadl_save_slot_delete(dir: str, slot: i32, ext: str) -> i32;
+
+pub fn save_begin(schema_version: i32) { cadl_save_begin(schema_version); }
+pub fn save_set_version(schema_version: i32) { cadl_save_set_version(schema_version); }
+pub fn save_version() -> i32 { return cadl_save_version(); }
+pub fn save_key_count() -> i32 { return cadl_save_key_count(); }
+pub fn save_has_key(key: str) -> bool { return cadl_save_has_key(key) != 0; }
+
+pub fn save_set_int(key: str, val: i32) { cadl_save_set_int(key, val); }
+pub fn save_set_float(key: str, val: f32) { cadl_save_set_float(key, val); }
+pub fn save_set_bool(key: str, val: bool) {
+    let b: i32 = 0; if val { b = 1; }
+    cadl_save_set_bool(key, b);
+}
+pub fn save_set_str(key: str, val: str) { cadl_save_set_str(key, val); }
+pub fn save_set_vec3(key: str, v: vec3) { cadl_save_set_vec3(key, v.x, v.y, v.z); }
+
+pub fn save_get_int(key: str, def_val: i32) -> i32 { return cadl_save_get_int(key, def_val); }
+pub fn save_get_float(key: str, def_val: f32) -> f32 { return cadl_save_get_float(key, def_val); }
+pub fn save_get_bool(key: str, def_val: bool) -> bool {
+    let d: i32 = 0; if def_val { d = 1; }
+    return cadl_save_get_bool(key, d) != 0;
+}
+pub fn save_get_str(key: str, def_val: str) -> str { return cadl_save_get_str(key, def_val); }
+pub fn save_get_vec3(key: str, def_val: vec3) -> vec3 {
+    return vec3(
+        cadl_save_get_vec3_x(key, def_val.x),
+        cadl_save_get_vec3_y(key, def_val.y),
+        cadl_save_get_vec3_z(key, def_val.z)
+    );
+}
+
+pub fn save_migrate_rename(old_key: str, new_key: str) -> bool { return cadl_save_migrate_rename(old_key, new_key) != 0; }
+pub fn save_migrate_remove(key: str) -> bool { return cadl_save_migrate_remove(key) != 0; }
+pub fn save_migrate_default_int(key: str, def_val: i32) { cadl_save_migrate_default_int(key, def_val); }
+pub fn save_migrate_default_float(key: str, def_val: f32) { cadl_save_migrate_default_float(key, def_val); }
+pub fn save_migrate_default_str(key: str, def_val: str) { cadl_save_migrate_default_str(key, def_val); }
+
+pub fn save_write_json(path: str) -> bool { return cadl_save_write_json(path) != 0; }
+pub fn save_load_json(path: str) -> bool { return cadl_save_load_json(path) != 0; }
+pub fn save_write_binary(path: str, compress: bool) -> bool {
+    let c: i32 = 0; if compress { c = 1; }
+    return cadl_save_write_binary(path, c) != 0;
+}
+pub fn save_load_binary(path: str) -> bool { return cadl_save_load_binary(path) != 0; }
+pub fn save_last_bytes() -> i32 { return cadl_save_last_bytes_written(); }
+
+pub fn save_slot_path(dir: str, slot: i32, ext: str) -> str { return cadl_save_slot_path(dir, slot, ext); }
+pub fn save_slot_exists(dir: str, slot: i32, ext: str) -> bool { return cadl_save_slot_exists(dir, slot, ext) != 0; }
+pub fn save_slot_delete(dir: str, slot: i32, ext: str) -> bool { return cadl_save_slot_delete(dir, slot, ext) != 0; }

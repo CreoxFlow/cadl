@@ -1,0 +1,250 @@
+// CADL Game-Dev Batch 1 Integration Test
+// Verifies cadl-input, cadl-camera, cadl-scene, and cadl-save end-to-end.
+
+import "../../packages/cadl-input/src/lib.cadl";
+import "../../packages/cadl-camera/src/lib.cadl";
+import "../../packages/cadl-scene/src/lib.cadl";
+import "../../packages/cadl-save/src/lib.cadl";
+
+fn main() -> i32 {
+    let save_dir = env_get("CADL_BATCH1_TMP");
+
+    // ------------------------------------------------------------------------
+    // 1. cadl-input: action maps, deadzones, input buffer & coyote time
+    // ------------------------------------------------------------------------
+    input_reset();
+    input_bind_key("jump", 32, 1.0);
+    input_bind_gamepad_btn("jump", 0, 0, 1.0);
+    input_set_buffer("jump", 0.15);
+    input_bind_mouse("fire", 0, 1.0);
+    input_bind_gamepad_axis("move_x", 0, 0, 0.15, 1.0);
+    input_bind_gamepad_axis("move_y", 0, 1, 0.15, 1.0);
+
+    // Deadzone filter: 0.10 raw < 0.15 deadzone => 0.0
+    input_set_gamepad_axis(0, 0, 0.10);
+    input_set_gamepad_axis(0, 1, 0.05);
+    input_begin_frame(0.016);
+    let m0 = input_move_vec2("move_x", "move_y", 0.10);
+    if m0.x != 0.0 || m0.y != 0.0 {
+        println("FAIL: cadl-input deadzone failed");
+        return 11;
+    }
+
+    // Diagonal input normalized within unit circle
+    input_set_gamepad_axis(0, 0, 1.0);
+    input_set_gamepad_axis(0, 1, 1.0);
+    input_set_key(32, true);
+    input_set_mouse_btn(0, true);
+    input_begin_frame(0.016);
+    if !input_pressed("jump") || !input_down("fire") || !input_buffered("jump") {
+        println("FAIL: cadl-input pressed/down/buffer failed");
+        return 12;
+    }
+    let m1 = input_move_vec2("move_x", "move_y", 0.05);
+    if m1.x < 0.65 || m1.x > 0.75 || m1.y < 0.65 || m1.y > 0.75 {
+        println("FAIL: cadl-input diagonal normalization failed");
+        return 13;
+    }
+
+    // Release jump, advance 50ms: buffer still alive and consumable once
+    input_set_key(32, false);
+    input_begin_frame(0.050);
+    if !input_released("jump") || !input_buffered("jump") {
+        println("FAIL: cadl-input release/buffer persistence failed");
+        return 14;
+    }
+    if !input_consume_buffer("jump") || input_buffered("jump") {
+        println("FAIL: cadl-input buffer consume failed");
+        return 15;
+    }
+
+    // Coyote time: grounded -> walk off ledge -> valid at 0.06s -> consume
+    input_coyote_update(0, true, 0.016, 0.10);
+    input_coyote_update(0, false, 0.060, 0.10);
+    if !input_coyote_valid(0) {
+        println("FAIL: cadl-input coyote should be valid");
+        return 16;
+    }
+    if !input_coyote_consume(0) || input_coyote_valid(0) {
+        println("FAIL: cadl-input coyote consume failed");
+        return 17;
+    }
+    println("  [OK] cadl-input (action maps, deadzone, input buffer, coyote time)");
+
+    // ------------------------------------------------------------------------
+    // 2. cadl-camera: 2D follow, 3D FPS/orbit, trauma shake, frustum & raycast
+    // ------------------------------------------------------------------------
+    cam_reset();
+    let cam2d = cam_create_2d(16.0 / 9.0);
+    cam_set_damping(cam2d, 8.0);
+    cam_set_target(cam2d, vec3(100.0, 50.0, 0.0));
+    cam_update(cam2d, 0.1);
+    let p2d = cam_pos(cam2d);
+    if p2d.x < 40.0 || p2d.x > 80.0 {
+        println("FAIL: cadl-camera 2D smooth follow out of range");
+        return 21;
+    }
+
+    let fps = cam_create_fps(60.0, 16.0 / 9.0, 0.1, 200.0);
+    cam_set_pos(fps, vec3(0.0, 2.0, 10.0));
+    cam_set_angles(fps, 0.0, 0.0);
+    cam_add_trauma(fps, 0.8);
+    cam_update(fps, 0.016);
+    let shk = cam_shake_offset(fps);
+    if (shk.x == 0.0 && shk.y == 0.0) || cam_trauma(fps) >= 0.8 {
+        println("FAIL: cadl-camera trauma shake/decay failed");
+        return 22;
+    }
+
+    // Frustum culling: object in front (z = 0) visible, behind (z = 25) culled
+    let vis_front = cam_sphere_visible(fps, vec3(0.0, 2.0, 0.0), 1.0);
+    let vis_back = cam_sphere_visible(fps, vec3(0.0, 2.0, 25.0), 1.0);
+    let vis_box = cam_aabb_visible(fps, vec3(-1.0, 1.0, -5.0), vec3(1.0, 3.0, -3.0));
+    if !vis_front || vis_back || !vis_box {
+        println("FAIL: cadl-camera frustum culling failed");
+        return 23;
+    }
+
+    // Center-screen ray should point along camera forward (0, 0, -1)
+    let rdir = cam_screen_ray_dir(fps, vec2(640.0, 360.0), vec2(1280.0, 720.0));
+    if rdir.z > -0.99 || rdir.x > 0.02 || rdir.x < -0.02 {
+        println("FAIL: cadl-camera screen-to-world ray mismatch");
+        return 24;
+    }
+
+    let orb = cam_create_orbit(60.0, 16.0 / 9.0, 0.1, 200.0);
+    cam_set_damping(orb, 0.0);
+    cam_set_target(orb, vec3(0.0, 0.0, 0.0));
+    cam_set_orbit(orb, 10.0, 0.0, 0.0);
+    cam_update(orb, 0.016);
+    let op = cam_pos(orb);
+    if op.z < 9.5 || op.z > 10.5 {
+        println("FAIL: cadl-camera 3D orbit position mismatch");
+        return 25;
+    }
+    println("  [OK] cadl-camera (2D follow, 3D FPS/orbit, trauma shake, frustum culling, raycast)");
+
+    // ------------------------------------------------------------------------
+    // 3. cadl-scene: state stack, fade transitions, fixed timestep & @persist
+    // ------------------------------------------------------------------------
+    scene_reset();
+    let s_title = scene_register("Title");
+    let s_play = scene_register("Gameplay");
+    let s_pause = scene_register("Pause");
+    let s_over = scene_register("GameOver");
+
+    scene_push(s_title);
+    scene_transition_to(s_play, 0.4);
+    scene_update(0.1);
+    if !scene_is_transitioning() || scene_fade_alpha() < 0.4 || scene_current() != s_title {
+        println("FAIL: cadl-scene fade-out phase failed");
+        return 31;
+    }
+    scene_update(0.15);
+    if scene_current() != s_play {
+        println("FAIL: cadl-scene midpoint swap failed");
+        return 32;
+    }
+    scene_update(0.25);
+    if scene_is_transitioning() || scene_fade_alpha() != 0.0 {
+        println("FAIL: cadl-scene fade-in completion failed");
+        return 33;
+    }
+
+    // Push Pause overlay on top of Gameplay
+    scene_push(s_pause);
+    if scene_depth() != 2 || !scene_is_paused_underneath(s_play) {
+        println("FAIL: cadl-scene pause stack failed");
+        return 34;
+    }
+
+    // Fixed-timestep accumulator: 0.05s / 0.016s = 3 steps
+    let steps = scene_step_begin(0.050, 0.016, 8);
+    if steps != 3 || scene_tick_count() != 3 || scene_interp_alpha() <= 0.0 {
+        println("FAIL: cadl-scene fixed-timestep accumulator failed");
+        return 35;
+    }
+
+    // @persist-safe hot-reload state export & restore
+    let blob = scene_export_state();
+    scene_reset();
+    if !scene_import_state(blob) || scene_depth() != 2 || scene_tick_count() != 3 {
+        println("FAIL: cadl-scene hot-reload state restore failed");
+        return 36;
+    }
+    let popped = scene_pop();
+    if popped < 0 || scene_depth() != 1 || s_over < 0 {
+        println("FAIL: cadl-scene pop after restore failed");
+        return 37;
+    }
+    println("  [OK] cadl-scene (state stack, fade transitions, fixed timestep, hot-reload state)");
+
+    // ------------------------------------------------------------------------
+    // 4. cadl-save: JSON settings, schema migration, compressed binary & slots
+    // ------------------------------------------------------------------------
+    let json_path = save_slot_path(save_dir, 1, "json");
+    save_begin(1);
+    save_set_int("hp", 85);
+    save_set_float("volume", 0.75);
+    save_set_bool("fullscreen", true);
+    save_set_str("hero", "Astra");
+    save_set_vec3("spawn", vec3(12.5, 4.0, -9.25));
+    if !save_write_json(json_path) || !save_slot_exists(save_dir, 1, "json") {
+        println("FAIL: cadl-save write JSON failed");
+        return 41;
+    }
+
+    // Reload JSON & migrate schema v1 -> v2
+    save_begin(1);
+    if !save_load_json(json_path) || save_version() != 1 {
+        println("FAIL: cadl-save load JSON failed");
+        return 42;
+    }
+    if save_get_int("hp", 0) != 85 || !save_get_bool("fullscreen", false) {
+        println("FAIL: cadl-save JSON values mismatch");
+        return 43;
+    }
+    let sp = save_get_vec3("spawn", vec3(0.0, 0.0, 0.0));
+    if sp.x < 12.4 || sp.x > 12.6 || sp.z > -9.2 {
+        println("FAIL: cadl-save JSON vec3 mismatch");
+        return 44;
+    }
+
+    if save_version() < 2 {
+        save_migrate_rename("hp", "health");
+        save_migrate_default_int("stamina", 100);
+        save_set_version(2);
+    }
+    // Add a repetitive string to exercise RLE compression
+    save_set_str("map_rle", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+
+    let bin_raw = save_slot_path(save_dir, 2, "raw");
+    let bin_cmp = save_slot_path(save_dir, 2, "csav");
+    if !save_write_binary(bin_raw, false) { return 45; }
+    let raw_sz = save_last_bytes();
+    if !save_write_binary(bin_cmp, true) { return 46; }
+    let cmp_sz = save_last_bytes();
+    if cmp_sz >= raw_sz {
+        println("FAIL: cadl-save RLE compression did not shrink repetitive payload");
+        return 47;
+    }
+
+    // Reload compressed binary & verify migrated v2 schema
+    save_begin(1);
+    if !save_load_binary(bin_cmp) || save_version() != 2 {
+        println("FAIL: cadl-save load compressed binary failed");
+        return 48;
+    }
+    if save_get_int("health", 0) != 85 || save_get_int("stamina", 0) != 100 || save_has_key("hp") {
+        println("FAIL: cadl-save schema migration verification failed");
+        return 49;
+    }
+    if !save_slot_delete(save_dir, 1, "json") || save_slot_exists(save_dir, 1, "json") {
+        println("FAIL: cadl-save slot delete failed");
+        return 50;
+    }
+    println("  [OK] cadl-save (JSON settings, v1->v2 schema migration, RLE binary + checksum, slots)");
+
+    println("[Game-Dev Batch 1] ALL 4 PACKAGES VERIFIED!");
+    return 0;
+}

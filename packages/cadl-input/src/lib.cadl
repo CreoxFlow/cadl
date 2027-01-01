@@ -1,0 +1,83 @@
+// cadl-input v1.0.0 — Official CADL Action-Mapped Input Package
+
+import "c:../include/cadl_input.h";
+
+extern fn cadl_input_reset();
+extern fn cadl_input_begin_frame(dt: f32);
+extern fn cadl_input_set_key(key_code: i32, down: i32);
+extern fn cadl_input_set_mouse_btn(btn: i32, down: i32);
+extern fn cadl_input_set_mouse_pos(x: f32, y: f32);
+extern fn cadl_input_set_gamepad_btn(pad: i32, btn: i32, down: i32);
+extern fn cadl_input_set_gamepad_axis(pad: i32, axis: i32, raw_val: f32);
+extern fn cadl_input_define_action(name: str) -> i32;
+extern fn cadl_input_bind_key(action: str, key_code: i32, scale: f32);
+extern fn cadl_input_bind_mouse(action: str, btn: i32, scale: f32);
+extern fn cadl_input_bind_gamepad_btn(action: str, pad: i32, btn: i32, scale: f32);
+extern fn cadl_input_bind_gamepad_axis(action: str, pad: i32, axis: i32, deadzone: f32, scale: f32);
+extern fn cadl_input_set_buffer_window(action: str, seconds: f32);
+extern fn cadl_input_down(action: str) -> i32;
+extern fn cadl_input_pressed(action: str) -> i32;
+extern fn cadl_input_released(action: str) -> i32;
+extern fn cadl_input_value(action: str) -> f32;
+extern fn cadl_input_buffered(action: str) -> i32;
+extern fn cadl_input_consume_buffer(action: str) -> i32;
+extern fn cadl_input_axis2d_x(ax_x: str, ax_y: str, radial_deadzone: f32) -> f32;
+extern fn cadl_input_axis2d_y(ax_x: str, ax_y: str, radial_deadzone: f32) -> f32;
+extern fn cadl_input_mouse_x() -> f32;
+extern fn cadl_input_mouse_y() -> f32;
+extern fn cadl_input_mouse_dx() -> f32;
+extern fn cadl_input_mouse_dy() -> f32;
+extern fn cadl_input_coyote_update(id: i32, grounded: i32, dt: f32, grace_sec: f32);
+extern fn cadl_input_coyote_valid(id: i32) -> i32;
+extern fn cadl_input_coyote_consume(id: i32) -> i32;
+
+pub fn input_reset() { cadl_input_reset(); }
+pub fn input_begin_frame(dt: f32) { cadl_input_begin_frame(dt); }
+
+pub fn input_set_key(key_code: i32, down: bool) {
+    let d: i32 = 0; if down { d = 1; }
+    cadl_input_set_key(key_code, d);
+}
+pub fn input_set_mouse_btn(btn: i32, down: bool) {
+    let d: i32 = 0; if down { d = 1; }
+    cadl_input_set_mouse_btn(btn, d);
+}
+pub fn input_set_mouse_pos(pos: vec2) { cadl_input_set_mouse_pos(pos.x, pos.y); }
+pub fn input_set_gamepad_btn(pad: i32, btn: i32, down: bool) {
+    let d: i32 = 0; if down { d = 1; }
+    cadl_input_set_gamepad_btn(pad, btn, d);
+}
+pub fn input_set_gamepad_axis(pad: i32, axis: i32, raw_val: f32) {
+    cadl_input_set_gamepad_axis(pad, axis, raw_val);
+}
+
+pub fn input_bind_key(action: str, key_code: i32, scale: f32) { cadl_input_bind_key(action, key_code, scale); }
+pub fn input_bind_mouse(action: str, btn: i32, scale: f32) { cadl_input_bind_mouse(action, btn, scale); }
+pub fn input_bind_gamepad_btn(action: str, pad: i32, btn: i32, scale: f32) { cadl_input_bind_gamepad_btn(action, pad, btn, scale); }
+pub fn input_bind_gamepad_axis(action: str, pad: i32, axis: i32, deadzone: f32, scale: f32) {
+    cadl_input_bind_gamepad_axis(action, pad, axis, deadzone, scale);
+}
+pub fn input_set_buffer(action: str, window_sec: f32) { cadl_input_set_buffer_window(action, window_sec); }
+
+pub fn input_down(action: str) -> bool { return cadl_input_down(action) != 0; }
+pub fn input_pressed(action: str) -> bool { return cadl_input_pressed(action) != 0; }
+pub fn input_released(action: str) -> bool { return cadl_input_released(action) != 0; }
+pub fn input_value(action: str) -> f32 { return cadl_input_value(action); }
+pub fn input_buffered(action: str) -> bool { return cadl_input_buffered(action) != 0; }
+pub fn input_consume_buffer(action: str) -> bool { return cadl_input_consume_buffer(action) != 0; }
+
+pub fn input_move_vec2(ax_x: str, ax_y: str, radial_deadzone: f32) -> vec2 {
+    return vec2(
+        cadl_input_axis2d_x(ax_x, ax_y, radial_deadzone),
+        cadl_input_axis2d_y(ax_x, ax_y, radial_deadzone)
+    );
+}
+pub fn input_mouse_pos() -> vec2 { return vec2(cadl_input_mouse_x(), cadl_input_mouse_y()); }
+pub fn input_mouse_delta() -> vec2 { return vec2(cadl_input_mouse_dx(), cadl_input_mouse_dy()); }
+
+pub fn input_coyote_update(id: i32, grounded: bool, dt: f32, grace_sec: f32) {
+    let g: i32 = 0; if grounded { g = 1; }
+    cadl_input_coyote_update(id, g, dt, grace_sec);
+}
+pub fn input_coyote_valid(id: i32) -> bool { return cadl_input_coyote_valid(id) != 0; }
+pub fn input_coyote_consume(id: i32) -> bool { return cadl_input_coyote_consume(id) != 0; }

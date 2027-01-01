@@ -36,6 +36,34 @@
       "tag": "v16.0.0",
       "subdir": "packages/cadl-ui",
       "description": "Immediate-mode GPU flexbox UI for in-game HUDs and lightweight native desktop apps"
+    },
+    "cadl-input": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-input",
+      "description": "Action-mapped keyboard/mouse/gamepad input with deadzones, input buffering, and coyote-time helpers"
+    },
+    "cadl-camera": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-camera",
+      "description": "2D follow and 3D FPS/orbit/top-down cameras with damping, trauma screen shake, frustum culling, and raycasts"
+    },
+    "cadl-scene": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-scene",
+      "description": "Scene & state stack (Title/Gameplay/Pause/GameOver), fade transitions, fixed-timestep loop, and @persist hot-reload state"
+    },
+    "cadl-save": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-save",
+      "description": "Save slots, settings files, JSON & compressed binary serialization with checksums and schema-version migration"
     }
   }
 }

@@ -1,0 +1,5 @@
+[package]
+name = "cadl-input"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Action-mapped input unifying keyboard, mouse, and gamepad with deadzones, input buffering, and coyote-time helpers"

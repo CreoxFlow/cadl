@@ -1,0 +1,5 @@
+[package]
+name = "cadl-save"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Zero-ceremony save slots, settings files, and JSON/binary serialization with RLE compression, integrity checksums, and schema-version migration"
