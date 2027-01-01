@@ -1,0 +1,29 @@
+// cadl-sqlite v1.0.0 — Official CADL Embedded Relational SQL Engine Package
+
+import "c:../include/cadl_sqlite.h";
+
+extern fn cadl_sql_open(path: str) -> i32;
+extern fn cadl_sql_close();
+extern fn cadl_sql_exec(sql: str) -> i32;
+extern fn cadl_sql_save(path: str) -> i32;
+extern fn cadl_sql_load(path: str) -> i32;
+extern fn cadl_sql_changes() -> i32;
+extern fn cadl_sql_row_count() -> i32;
+extern fn cadl_sql_col_count() -> i32;
+extern fn cadl_sql_col_name(col: i32) -> str;
+extern fn cadl_sql_cell(row: i32, col: i32) -> str;
+extern fn cadl_sql_cell_i32(row: i32, col: i32) -> i32;
+extern fn cadl_sql_last_error() -> str;
+
+pub fn sql_open(path: str) -> bool { return cadl_sql_open(path) != 0; }
+pub fn sql_close() { cadl_sql_close(); }
+pub fn sql_exec(sql: str) -> bool { return cadl_sql_exec(sql) != 0; }
+pub fn sql_save(path: str) -> bool { return cadl_sql_save(path) != 0; }
+pub fn sql_load(path: str) -> bool { return cadl_sql_load(path) != 0; }
+pub fn sql_changes() -> i32 { return cadl_sql_changes(); }
+pub fn sql_row_count() -> i32 { return cadl_sql_row_count(); }
+pub fn sql_col_count() -> i32 { return cadl_sql_col_count(); }
+pub fn sql_col_name(col: i32) -> str { return cadl_sql_col_name(col); }
+pub fn sql_cell(row: i32, col: i32) -> str { return cadl_sql_cell(row, col); }
+pub fn sql_cell_i32(row: i32, col: i32) -> i32 { return cadl_sql_cell_i32(row, col); }
+pub fn sql_last_error() -> str { return cadl_sql_last_error(); }

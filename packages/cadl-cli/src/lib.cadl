@@ -1,0 +1,36 @@
+// cadl-cli v1.0.0 — Official CADL Native CLI Framework Package
+
+import "c:../include/cadl_cli.h";
+
+extern fn cadl_cli_reset();
+extern fn cadl_cli_parse(cmdline: str) -> i32;
+extern fn cadl_cli_subcommand() -> str;
+extern fn cadl_cli_has_flag(name: str) -> i32;
+extern fn cadl_cli_flag(name: str, fallback: str) -> str;
+extern fn cadl_cli_flag_i32(name: str, fallback: i32) -> i32;
+extern fn cadl_cli_pos_count() -> i32;
+extern fn cadl_cli_pos(idx: i32) -> str;
+extern fn cadl_cli_style(text: str, color_code: i32, bold: i32) -> str;
+extern fn cadl_cli_table_reset();
+extern fn cadl_cli_table_add_row(pipe_row: str) -> i32;
+extern fn cadl_cli_table_render() -> str;
+extern fn cadl_cli_progress(label: str, current: i32, total: i32, width: i32) -> str;
+
+pub fn cli_reset() { cadl_cli_reset(); }
+pub fn cli_parse(cmdline: str) -> i32 { return cadl_cli_parse(cmdline); }
+pub fn cli_subcommand() -> str { return cadl_cli_subcommand(); }
+pub fn cli_has_flag(name: str) -> bool { return cadl_cli_has_flag(name) != 0; }
+pub fn cli_flag(name: str, fallback: str) -> str { return cadl_cli_flag(name, fallback); }
+pub fn cli_flag_i32(name: str, fallback: i32) -> i32 { return cadl_cli_flag_i32(name, fallback); }
+pub fn cli_pos_count() -> i32 { return cadl_cli_pos_count(); }
+pub fn cli_pos(idx: i32) -> str { return cadl_cli_pos(idx); }
+pub fn cli_style(text: str, color_code: i32, bold: bool) -> str {
+    let b: i32 = 0; if bold { b = 1; }
+    return cadl_cli_style(text, color_code, b);
+}
+pub fn cli_table_reset() { cadl_cli_table_reset(); }
+pub fn cli_table_add_row(pipe_row: str) -> i32 { return cadl_cli_table_add_row(pipe_row); }
+pub fn cli_table_render() -> str { return cadl_cli_table_render(); }
+pub fn cli_progress(label: str, current: i32, total: i32, width: i32) -> str {
+    return cadl_cli_progress(label, current, total, width);
+}

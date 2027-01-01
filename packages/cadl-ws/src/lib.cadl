@@ -1,0 +1,23 @@
+// cadl-ws v1.0.0 — Official CADL RFC 6455 WebSocket Package
+
+import "c:../include/cadl_ws.h";
+
+extern fn cadl_ws_accept_key(client_key: str) -> str;
+extern fn cadl_ws_encode_frame(opcode: i32, payload: str, masked: i32, mask_key: i32) -> i32;
+extern fn cadl_ws_encoded_len() -> i32;
+extern fn cadl_ws_decode_last_frame() -> i32;
+extern fn cadl_ws_decoded_opcode() -> i32;
+extern fn cadl_ws_decoded_masked() -> i32;
+extern fn cadl_ws_decoded_payload() -> str;
+
+pub fn ws_accept_key(client_key: str) -> str { return cadl_ws_accept_key(client_key); }
+pub fn ws_encode_text(payload: str, masked: bool, mask_key: i32) -> i32 {
+    let m: i32 = 0; if masked { m = 1; }
+    return cadl_ws_encode_frame(1, payload, m, mask_key);
+}
+pub fn ws_encode_ping(payload: str) -> i32 { return cadl_ws_encode_frame(9, payload, 0, 0); }
+pub fn ws_encoded_len() -> i32 { return cadl_ws_encoded_len(); }
+pub fn ws_decode_last_frame() -> bool { return cadl_ws_decode_last_frame() != 0; }
+pub fn ws_decoded_opcode() -> i32 { return cadl_ws_decoded_opcode(); }
+pub fn ws_decoded_masked() -> bool { return cadl_ws_decoded_masked() != 0; }
+pub fn ws_decoded_payload() -> str { return cadl_ws_decoded_payload(); }

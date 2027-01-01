@@ -1,0 +1,191 @@
+// End-to-End Headless Test for CADL Systems & Web Package Batch:
+// cadl-crypto, cadl-http, cadl-ws, cadl-sqlite, cadl-cli
+
+import "../../packages/cadl-crypto/src/lib.cadl";
+import "../../packages/cadl-http/src/lib.cadl";
+import "../../packages/cadl-ws/src/lib.cadl";
+import "../../packages/cadl-sqlite/src/lib.cadl";
+import "../../packages/cadl-cli/src/lib.cadl";
+
+fn main() -> i32 {
+    // 1. cadl-crypto: FIPS 180-4 SHA-256, HMAC-SHA256, ChaCha20, Base64, const_eq, random_hex
+    let sha_abc: str = crypto_sha256("abc");
+    if !crypto_const_eq(sha_abc, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+        println("FAIL cadl-crypto sha256");
+        return 1;
+    }
+    let hmac_val: str = crypto_hmac_sha256("key", "The quick brown fox jumps over the lazy dog");
+    if !crypto_const_eq(hmac_val, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8") {
+        println("FAIL cadl-crypto hmac");
+        return 2;
+    }
+    let k32: str = "0123456789abcdef0123456789abcdef";
+    let n12: str = "000000000001";
+    let ctext: str = crypto_chacha20_encrypt(k32, n12, 1, "Hello CADL Systems!");
+    let ptext: str = crypto_chacha20_decrypt(k32, n12, 1, ctext);
+    if !crypto_const_eq(ptext, "Hello CADL Systems!") {
+        println("FAIL cadl-crypto chacha20");
+        return 3;
+    }
+    let b64e: str = crypto_b64_encode("cadl-v16");
+    let b64d: str = crypto_b64_decode(b64e);
+    if !crypto_const_eq(b64d, "cadl-v16") {
+        println("FAIL cadl-crypto base64");
+        return 4;
+    }
+    if !crypto_const_eq("secret-token", "secret-token") || crypto_const_eq("secret-token", "secret-tokeN") {
+        println("FAIL cadl-crypto const_eq");
+        return 5;
+    }
+    let tok1: str = crypto_random_hex(42, 16);
+    let tok2: str = crypto_random_hex(99, 16);
+    if crypto_const_eq(tok1, tok2) || str_len(tok1) != 32 {
+        println("FAIL cadl-crypto random_hex");
+        return 6;
+    }
+    println("  [OK] cadl-crypto (FIPS 180-4 SHA-256, HMAC-SHA256, ChaCha20, Base64, const_eq, random_hex)");
+
+    // 2. cadl-http: build/parse HTTP/1.1 request, headers, query params, :param routing, response
+    http_reset();
+    let raw_req: str = http_build_request("POST", "/api/users/42?role=admin&active=1", "api.cadl.dev", "application/json", "{\"ok\":true}");
+    if !http_parse_request(raw_req) {
+        println("FAIL cadl-http parse");
+        return 10;
+    }
+    if !crypto_const_eq(http_req_method(), "POST") || !crypto_const_eq(http_req_path(), "/api/users/42") {
+        println("FAIL cadl-http method/path");
+        return 11;
+    }
+    if !crypto_const_eq(http_req_header("host"), "api.cadl.dev") || !crypto_const_eq(http_req_header("CONTENT-TYPE"), "application/json") {
+        println("FAIL cadl-http headers");
+        return 12;
+    }
+    if !crypto_const_eq(http_req_query("role"), "admin") || !crypto_const_eq(http_req_query("active"), "1") {
+        println("FAIL cadl-http query");
+        return 13;
+    }
+    if !crypto_const_eq(http_req_body(), "{\"ok\":true}") {
+        println("FAIL cadl-http body");
+        return 14;
+    }
+    if !http_route_match("/api/users/:id", http_req_path()) || !crypto_const_eq(http_route_param("id"), "42") {
+        println("FAIL cadl-http route");
+        return 15;
+    }
+    let raw_resp: str = http_build_response(200, "OK", "application/json", "{\"status\":\"up\"}");
+    if str_len(raw_resp) < 40 {
+        println("FAIL cadl-http response");
+        return 16;
+    }
+    println("  [OK] cadl-http (HTTP/1.1 builder/parser, headers, query params, :param router)");
+
+    // 3. cadl-ws: RFC 6455 Sec-WebSocket-Accept vector + masked text & ping frame round-trip
+    let accept: str = ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==");
+    if !crypto_const_eq(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") {
+        println("FAIL cadl-ws accept_key");
+        return 20;
+    }
+    let flen: i32 = ws_encode_text("realtime ping!", true, 305419896);
+    if flen <= 0 || !ws_decode_last_frame() {
+        println("FAIL cadl-ws text frame");
+        return 21;
+    }
+    if ws_decoded_opcode() != 1 || !ws_decoded_masked() || !crypto_const_eq(ws_decoded_payload(), "realtime ping!") {
+        println("FAIL cadl-ws text decode");
+        return 22;
+    }
+    let plen: i32 = ws_encode_ping("hb");
+    if plen <= 0 || !ws_decode_last_frame() || ws_decoded_opcode() != 9 || !crypto_const_eq(ws_decoded_payload(), "hb") {
+        println("FAIL cadl-ws ping frame");
+        return 23;
+    }
+    println("  [OK] cadl-ws (RFC 6455 handshake accept key, masked text & ping frames)");
+
+    // 4. cadl-sqlite: CREATE, INSERT, SELECT/WHERE/ORDER BY/LIMIT, UPDATE, DELETE, ROLLBACK, .cdb persistence
+    if !sql_open(":memory:") {
+        println("FAIL cadl-sqlite open");
+        return 30;
+    }
+    if !sql_exec("CREATE TABLE players (id INT, name TEXT, score INT)") {
+        println("FAIL cadl-sqlite create");
+        return 31;
+    }
+    sql_exec("INSERT INTO players VALUES (1, 'Lester', 950)");
+    sql_exec("INSERT INTO players VALUES (2, 'Nova', 1200)");
+    sql_exec("INSERT INTO players VALUES (3, 'Kai', 800)");
+    if !sql_exec("SELECT name, score FROM players WHERE score >= 900 ORDER BY score DESC LIMIT 2") {
+        println("FAIL cadl-sqlite select");
+        return 32;
+    }
+    if sql_row_count() != 2 || !crypto_const_eq(sql_cell(0, 0), "Nova") || sql_cell_i32(0, 1) != 1200 || !crypto_const_eq(sql_cell(1, 0), "Lester") {
+        println("FAIL cadl-sqlite select result");
+        return 33;
+    }
+    sql_exec("UPDATE players SET score = 1500 WHERE name = 'Lester'");
+    if sql_changes() != 1 {
+        println("FAIL cadl-sqlite update");
+        return 34;
+    }
+    sql_exec("BEGIN");
+    sql_exec("DELETE FROM players WHERE id = 2");
+    sql_exec("ROLLBACK");
+    sql_exec("SELECT COUNT(*) FROM players");
+    if sql_cell_i32(0, 0) != 3 {
+        println("FAIL cadl-sqlite rollback");
+        return 35;
+    }
+    if !sql_save("sysweb_test.cdb") {
+        println("FAIL cadl-sqlite save");
+        return 36;
+    }
+    sql_close();
+    if !sql_open("sysweb_test.cdb") {
+        println("FAIL cadl-sqlite reload");
+        return 37;
+    }
+    sql_exec("SELECT score FROM players WHERE name = 'Lester'");
+    if sql_row_count() != 1 || sql_cell_i32(0, 0) != 1500 {
+        println("FAIL cadl-sqlite reloaded data");
+        return 38;
+    }
+    sql_close();
+    println("  [OK] cadl-sqlite (SQL CRUD, WHERE/ORDER BY/LIMIT, transactions, .cdb disk reload)");
+
+    // 5. cadl-cli: subcommand, --flag=val, -p 8080, bool flag, positional, ANSI, table, progress bar
+    cli_parse("deploy --env=prod -p 8080 --verbose app.cadl worker.cadl");
+    if !crypto_const_eq(cli_subcommand(), "deploy") {
+        println("FAIL cadl-cli subcommand");
+        return 40;
+    }
+    if !crypto_const_eq(cli_flag("env", "dev"), "prod") || cli_flag_i32("p", 0) != 8080 || !cli_has_flag("verbose") {
+        println("FAIL cadl-cli flags");
+        return 41;
+    }
+    if cli_pos_count() != 2 || !crypto_const_eq(cli_pos(0), "app.cadl") || !crypto_const_eq(cli_pos(1), "worker.cadl") {
+        println("FAIL cadl-cli positionals");
+        return 42;
+    }
+    let styled: str = cli_style("OK", 32, true);
+    if str_len(styled) < 8 {
+        println("FAIL cadl-cli style");
+        return 43;
+    }
+    cli_table_reset();
+    cli_table_add_row("Package|Version|Status");
+    cli_table_add_row("cadl-http|1.0.0|PASS");
+    cli_table_add_row("cadl-sqlite|1.0.0|PASS");
+    let tbl: str = cli_table_render();
+    if str_len(tbl) < 80 {
+        println("FAIL cadl-cli table");
+        return 44;
+    }
+    let bar: str = cli_progress("Build", 8, 10, 10);
+    if !crypto_const_eq(bar, "Build [########--] 80% (8/10)") {
+        println("FAIL cadl-cli progress");
+        return 45;
+    }
+    println("  [OK] cadl-cli (subcommand/flag/positional parser, ANSI styles, ASCII table, progress bar)");
+
+    println("ALL 5 SYSTEMS & WEB PACKAGES VERIFIED!");
+    return 0;
+}

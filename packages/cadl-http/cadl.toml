@@ -1,0 +1,5 @@
+[package]
+name = "cadl-http"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Lightweight HTTP/1.1 request/response builder, parser, URL route matcher with :params, query parser, and in-process REST router"

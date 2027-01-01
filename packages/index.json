@@ -148,6 +148,41 @@
       "tag": "v16.0.0",
       "subdir": "packages/cadl-achievements",
       "description": "Local achievement/stats tracker and sorted leaderboard JSON store with a Steamworks/itch.io C ABI seam"
+    },
+    "cadl-crypto": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-crypto",
+      "description": "FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, RFC 8439 ChaCha20 stream cipher, Base64, constant-time compare, and random hex tokens"
+    },
+    "cadl-http": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-http",
+      "description": "HTTP/1.1 request/response builder and parser with case-insensitive headers, query strings, and :param REST routing"
+    },
+    "cadl-ws": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-ws",
+      "description": "RFC 6455 WebSocket handshake (SHA-1 + Base64 Sec-WebSocket-Accept) and masked/unmasked frame encoder/decoder"
+    },
+    "cadl-sqlite": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-sqlite",
+      "description": "Embedded relational SQL engine (CREATE, INSERT, SELECT/WHERE/ORDER BY/LIMIT, UPDATE, DELETE, transactions, .cdb disk persistence)"
+    },
+    "cadl-cli": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-cli",
+      "description": "Native CLI framework with subcommand/flag/positional parser, ANSI terminal styling, auto-aligned ASCII tables, and progress bars"
     }
   }
 }

@@ -1,0 +1,25 @@
+// cadl-crypto v1.0.0 — Official CADL Cryptography Package (SHA-256, HMAC, ChaCha20, Base64)
+
+import "c:../include/cadl_crypto.h";
+
+extern fn cadl_crypto_sha256_hex(msg: str) -> str;
+extern fn cadl_crypto_hmac_sha256_hex(key: str, msg: str) -> str;
+extern fn cadl_crypto_chacha20_xor_hex(key32: str, nonce12: str, counter: i32, plaintext: str) -> str;
+extern fn cadl_crypto_chacha20_dec_hex(key32: str, nonce12: str, counter: i32, cipher_hex: str) -> str;
+extern fn cadl_crypto_b64_encode(text: str) -> str;
+extern fn cadl_crypto_b64_decode(b64: str) -> str;
+extern fn cadl_crypto_const_eq(a: str, b: str) -> i32;
+extern fn cadl_crypto_random_hex(seed: i32, num_bytes: i32) -> str;
+
+pub fn crypto_sha256(msg: str) -> str { return cadl_crypto_sha256_hex(msg); }
+pub fn crypto_hmac_sha256(key: str, msg: str) -> str { return cadl_crypto_hmac_sha256_hex(key, msg); }
+pub fn crypto_chacha20_encrypt(key32: str, nonce12: str, counter: i32, plaintext: str) -> str {
+    return cadl_crypto_chacha20_xor_hex(key32, nonce12, counter, plaintext);
+}
+pub fn crypto_chacha20_decrypt(key32: str, nonce12: str, counter: i32, cipher_hex: str) -> str {
+    return cadl_crypto_chacha20_dec_hex(key32, nonce12, counter, cipher_hex);
+}
+pub fn crypto_b64_encode(text: str) -> str { return cadl_crypto_b64_encode(text); }
+pub fn crypto_b64_decode(b64: str) -> str { return cadl_crypto_b64_decode(b64); }
+pub fn crypto_const_eq(a: str, b: str) -> bool { return cadl_crypto_const_eq(a, b) != 0; }
+pub fn crypto_random_hex(seed: i32, num_bytes: i32) -> str { return cadl_crypto_random_hex(seed, num_bytes); }

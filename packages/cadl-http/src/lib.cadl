@@ -1,0 +1,31 @@
+// cadl-http v1.0.0 — Official CADL HTTP/1.1 Parser, Builder & REST Router Package
+
+import "c:../include/cadl_http.h";
+
+extern fn cadl_http_reset();
+extern fn cadl_http_build_request(method: str, path: str, host: str, content_type: str, body: str) -> str;
+extern fn cadl_http_build_response(status_code: i32, status_text: str, content_type: str, body: str) -> str;
+extern fn cadl_http_parse_request(raw_http: str) -> i32;
+extern fn cadl_http_req_method() -> str;
+extern fn cadl_http_req_path() -> str;
+extern fn cadl_http_req_body() -> str;
+extern fn cadl_http_req_header(name: str) -> str;
+extern fn cadl_http_req_query(key: str) -> str;
+extern fn cadl_http_route_match(pattern: str, path: str) -> i32;
+extern fn cadl_http_route_param(name: str) -> str;
+
+pub fn http_reset() { cadl_http_reset(); }
+pub fn http_build_request(method: str, path: str, host: str, content_type: str, body: str) -> str {
+    return cadl_http_build_request(method, path, host, content_type, body);
+}
+pub fn http_build_response(status_code: i32, status_text: str, content_type: str, body: str) -> str {
+    return cadl_http_build_response(status_code, status_text, content_type, body);
+}
+pub fn http_parse_request(raw_http: str) -> bool { return cadl_http_parse_request(raw_http) != 0; }
+pub fn http_req_method() -> str { return cadl_http_req_method(); }
+pub fn http_req_path() -> str { return cadl_http_req_path(); }
+pub fn http_req_body() -> str { return cadl_http_req_body(); }
+pub fn http_req_header(name: str) -> str { return cadl_http_req_header(name); }
+pub fn http_req_query(key: str) -> str { return cadl_http_req_query(key); }
+pub fn http_route_match(pattern: str, path: str) -> bool { return cadl_http_route_match(pattern, path) != 0; }
+pub fn http_route_param(name: str) -> str { return cadl_http_route_param(name); }

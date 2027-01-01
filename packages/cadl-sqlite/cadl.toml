@@ -1,0 +1,5 @@
+[package]
+name = "cadl-sqlite"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Embedded relational SQL engine (CREATE, INSERT, SELECT/WHERE/ORDER BY/LIMIT, UPDATE, DELETE, transactions, .cdb disk persistence)"

@@ -1,0 +1,5 @@
+[package]
+name = "cadl-ws"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "RFC 6455 WebSocket handshake (SHA-1 + Base64 Sec-WebSocket-Accept) and masked/unmasked frame encoder/decoder"

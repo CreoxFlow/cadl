@@ -1,0 +1,5 @@
+[package]
+name = "cadl-cli"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Native CLI framework with subcommand/flag/positional parser, ANSI terminal styling, auto-aligned ASCII tables, and progress bars"

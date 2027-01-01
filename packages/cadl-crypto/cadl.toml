@@ -1,0 +1,5 @@
+[package]
+name = "cadl-crypto"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, RFC 8439 ChaCha20 cipher, Base64, constant-time compare, and random token generator"
