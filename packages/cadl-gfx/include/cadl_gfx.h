@@ -167,6 +167,10 @@ float gfx_light_space_checksum(void);
 
 /* v14D Game Input, Window Title & OpenGL 3.3 Core 2D HUD Overlay */
 bool gfx_key_down(int32_t vk);
+void gfx_set_mouse_locked(bool locked);
+bool gfx_is_mouse_locked(void);
+float gfx_mouse_dx(void);
+float gfx_mouse_dy(void);
 void gfx_set_title(const char *title);
 void gfx_hud_rect(float x, float y, float w, float h, float r, float g, float b, float a);
 void gfx_hud_bar(float x, float y, float w, float h, float ratio, float r, float g, float b);

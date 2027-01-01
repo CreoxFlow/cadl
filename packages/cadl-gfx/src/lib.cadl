@@ -280,3 +280,8 @@ pub fn hud_bar(x: f32, y: f32, w: f32, h: f32, ratio: f32, r: f32, g: f32, b: f3
 pub fn hud_text(x: f32, y: f32, scale: f32, r: f32, g: f32, b: f32, text: str) {
     raw.gfx_hud_text(x, y, scale, r, g, b, text);
 }
+
+pub fn set_mouse_locked(locked: bool) { raw.gfx_set_mouse_locked(locked); }
+pub fn is_mouse_locked() -> bool { return raw.gfx_is_mouse_locked(); }
+pub fn mouse_dx() -> f32 { return raw.gfx_mouse_dx(); }
+pub fn mouse_dy() -> f32 { return raw.gfx_mouse_dy(); }

@@ -533,6 +533,10 @@ static void _gfx_recompute_matrices(void) {
 }
 
 static bool _gfx_keys[256] = {0};
+static bool _gfx_mouse_locked = false;
+static bool _gfx_cursor_hidden = false;
+static float _gfx_mouse_dx = 0.0f;
+static float _gfx_mouse_dy = 0.0f;
 
 #ifdef _WIN32
 static LRESULT CALLBACK _gfx_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -552,6 +556,17 @@ static LRESULT CALLBACK _gfx_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     if (msg == WM_KILLFOCUS) {
         memset(_gfx_keys, 0, sizeof(_gfx_keys));
+        if (_gfx_cursor_hidden) {
+            ShowCursor(TRUE);
+            _gfx_cursor_hidden = false;
+        }
+        _gfx_mouse_locked = false;
+        return 0;
+    }
+    if (msg == WM_LBUTTONDOWN) {
+        if (!_gfx_mouse_locked && !_gfx_headless && _gfx_hwnd) {
+            gfx_set_mouse_locked(true);
+        }
         return 0;
     }
     if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) {
@@ -1432,6 +1447,8 @@ void gfx_shutdown(void) {
     }
     if (_gfx_hglrc) { wglMakeCurrent(NULL, NULL); wglDeleteContext(_gfx_hglrc); _gfx_hglrc = NULL; }
     if (_gfx_hwnd && _gfx_hdc) { ReleaseDC(_gfx_hwnd, _gfx_hdc); _gfx_hdc = NULL; }
+    if (_gfx_cursor_hidden) { ShowCursor(TRUE); _gfx_cursor_hidden = false; }
+    _gfx_mouse_locked = false;
     if (_gfx_hwnd) { DestroyWindow(_gfx_hwnd); _gfx_hwnd = NULL; }
 #endif
 
@@ -1442,6 +1459,8 @@ void gfx_shutdown(void) {
 bool gfx_is_open(void) { return _gfx_open; }
 
 bool gfx_poll_events(void) {
+    _gfx_mouse_dx = 0.0f;
+    _gfx_mouse_dy = 0.0f;
 #ifdef _WIN32
     if (!_gfx_headless && _gfx_hwnd) {
         MSG msg;
@@ -1449,6 +1468,21 @@ bool gfx_poll_events(void) {
             if (msg.message == WM_QUIT) _gfx_open = false;
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
+        }
+        if (_gfx_mouse_locked && GetForegroundWindow() == _gfx_hwnd) {
+            RECT rc;
+            if (GetClientRect(_gfx_hwnd, &rc)) {
+                POINT center;
+                center.x = (rc.right - rc.left) / 2;
+                center.y = (rc.bottom - rc.top) / 2;
+                ClientToScreen(_gfx_hwnd, &center);
+                POINT pt;
+                if (GetCursorPos(&pt)) {
+                    _gfx_mouse_dx = (float)(pt.x - center.x);
+                    _gfx_mouse_dy = (float)(pt.y - center.y);
+                }
+                SetCursorPos(center.x, center.y);
+            }
         }
     }
 #endif
@@ -1756,6 +1790,47 @@ bool gfx_key_down(int32_t vk) {
     }
 #endif
     return false;
+}
+
+void gfx_set_mouse_locked(bool locked) {
+    _gfx_mouse_locked = locked;
+    _gfx_mouse_dx = 0.0f;
+    _gfx_mouse_dy = 0.0f;
+#ifdef _WIN32
+    if (!_gfx_headless && _gfx_hwnd) {
+        if (locked) {
+            if (!_gfx_cursor_hidden) {
+                ShowCursor(FALSE);
+                _gfx_cursor_hidden = true;
+            }
+            RECT rc;
+            if (GetClientRect(_gfx_hwnd, &rc)) {
+                POINT center;
+                center.x = (rc.right - rc.left) / 2;
+                center.y = (rc.bottom - rc.top) / 2;
+                ClientToScreen(_gfx_hwnd, &center);
+                SetCursorPos(center.x, center.y);
+            }
+        } else {
+            if (_gfx_cursor_hidden) {
+                ShowCursor(TRUE);
+                _gfx_cursor_hidden = false;
+            }
+        }
+    }
+#endif
+}
+
+bool gfx_is_mouse_locked(void) {
+    return _gfx_mouse_locked;
+}
+
+float gfx_mouse_dx(void) {
+    return _gfx_mouse_dx;
+}
+
+float gfx_mouse_dy(void) {
+    return _gfx_mouse_dy;
 }
 
 void gfx_set_title(const char *title) {

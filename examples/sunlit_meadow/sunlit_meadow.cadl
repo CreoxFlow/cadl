@@ -141,9 +141,9 @@ fn spawn_level_wisps(level: i32, hill_amp: f32) -> vec<ShadowWisp> {
 }
 
 fn play_fanfare() {
-    sfx_play(523.25, 0.11, 1, 28, 0.0);
-    sfx_play(659.25, 0.11, 1, 28, 0.0);
-    sfx_play(783.99, 0.16, 1, 32, 0.0);
+    sfx_play(523.25, 523.25, 240, 0, 0.70);
+    sfx_play(659.25, 659.25, 280, 0, 0.70);
+    sfx_play(783.99, 1046.50, 380, 0, 0.85);
 }
 
 fn main() {
@@ -292,7 +292,8 @@ fn main() {
     let mut prev_space: bool = false;
     let mut prev_c: bool = false;
     let mut prev_r: bool = false;
-    let mut orbit_mode: bool = false;
+    let mut prev_tab: bool = false;
+    let mut cam_mode: i32 = 0; // 0 = 3rd-person, 1 = 1st-person, 2 = orbit
 
     let mut crystals: vec<Crystal> = spawn_level_crystals(level, hill_amp);
     let mut wisps: vec<ShadowWisp> = spawn_level_wisps(level, hill_amp);
@@ -303,7 +304,10 @@ fn main() {
     let mut sim_time: f32 = 0.0;
     let mut wind: f32 = 0.34;
     let mut cam_yaw: f32 = 0.0;
+    let mut cam_pitch: f32 = 0.22;
     let mut orbit_angle: f32 = 0.4;
+    gfx.set_mouse_locked(true);
+    sfx_play(440.0, 660.0, 180, 0, 0.75);
     let mut move_speed: f32 = 9.5;
     let mut dash_speed: f32 = 22.0;
     let mut jump_vel: f32 = 10.8;
@@ -354,8 +358,27 @@ fn main() {
         // Level quick-switch (1, 2, 3) and Restart (R)
         let r_now = gfx.key_down(82); // 'R'
         let c_now = gfx.key_down(67); // 'C'
-        if c_now && !prev_c { orbit_mode = !orbit_mode; }
+        if c_now && !prev_c {
+            cam_mode = (cam_mode + 1) % 3;
+            if cam_mode == 0 {
+                banner_msg = "CAMERA: 3RD PERSON";
+                cam_pitch = clamp(cam_pitch, -0.35, 1.10);
+            } else if cam_mode == 1 {
+                banner_msg = "CAMERA: 1ST PERSON";
+                cam_pitch = clamp(cam_pitch, -1.20, 1.20);
+            } else {
+                banner_msg = "CAMERA: ORBIT";
+            }
+            banner_timer = 1.4;
+            sfx_play(520.0, 680.0, 80, 0, 0.55);
+        }
         prev_c = c_now;
+
+        let tab_now = gfx.key_down(9); // TAB unlocks/relocks mouse cursor
+        if tab_now && !prev_tab {
+            gfx.set_mouse_locked(!gfx.is_mouse_locked());
+        }
+        prev_tab = tab_now;
 
         let mut want_reset_level: i32 = 0;
         if r_now && !prev_r { want_reset_level = 1; score = 0; hp = 3; }
@@ -384,7 +407,7 @@ fn main() {
             if level == 2 { day_hour = 17.4; wind = 0.55; banner_msg = "LEVEL 2: GOLDEN GROVE"; }
             if level == 3 { day_hour = 22.5; wind = 0.85; banner_msg = "LEVEL 3: STARLIGHT STORM"; }
             banner_timer = 2.5;
-            sfx_play(440.0, 0.08, 1, 24, 0.0);
+            sfx_play(440.0, 660.0, 150, 0, 0.75);
         }
 
         // 3. Player Input, 3D Physics, Dash & Collisions
@@ -393,7 +416,7 @@ fn main() {
             if level_timer <= 0.0 {
                 level_timer = 0.0;
                 game_state = 2;
-                sfx_play(160.0, 0.30, 2, 35, 0.0);
+                sfx_play(240.0, 110.0, 420, 3, 0.85);
             }
             if combo_timer > 0.0 {
                 combo_timer = combo_timer - dt;
@@ -402,9 +425,20 @@ fn main() {
             if hurt_invuln > 0.0 { hurt_invuln = hurt_invuln - dt; }
             if banner_timer > 0.0 { banner_timer = banner_timer - dt; }
 
-            // Camera rotation (Q/E)
-            if gfx.key_down(81) { cam_yaw = cam_yaw - 2.1 * dt; } // Q
-            if gfx.key_down(69) { cam_yaw = cam_yaw + 2.1 * dt; } // E
+            // Camera rotation: mouse head look + Q/E fallback
+            let mdx = gfx.mouse_dx();
+            let mdy = gfx.mouse_dy();
+            if gfx.is_mouse_locked() {
+                cam_yaw = cam_yaw - mdx * 0.0032;
+                cam_pitch = cam_pitch + mdy * 0.0028;
+            }
+            if gfx.key_down(81) { cam_yaw = cam_yaw + 2.1 * dt; } // Q
+            if gfx.key_down(69) { cam_yaw = cam_yaw - 2.1 * dt; } // E
+            if cam_mode == 1 {
+                cam_pitch = clamp(cam_pitch, -1.20, 1.20);
+            } else {
+                cam_pitch = clamp(cam_pitch, -0.35, 1.10);
+            }
 
             // Movement axes relative to camera yaw
             let fwd_x = -sin(cam_yaw);
@@ -432,7 +466,7 @@ fn main() {
             if gfx.key_down(16) && stamina >= 0.35 && dash_timer <= 0.0 && mlen > 0.01 {
                 dash_timer = 0.24;
                 stamina = stamina - 0.35;
-                sfx_play(310.0, 0.12, 3, 28, 0.0);
+                sfx_play(280.0, 640.0, 160, 2, 0.80);
             }
             if dash_timer > 0.0 {
                 dash_timer = dash_timer - dt;
@@ -454,7 +488,7 @@ fn main() {
             if space_now && !prev_space && grounded {
                 vy = jump_vel;
                 grounded = false;
-                sfx_play(380.0, 0.09, 1, 24, 0.0);
+                sfx_play(260.0, 520.0, 130, 0, 0.75);
             }
             prev_space = space_now;
 
@@ -506,7 +540,7 @@ fn main() {
                 if dx * dx + dz * dz < 1.9 && abs(py - pad.y) < 1.2 {
                     vy = pad.boost;
                     grounded = false;
-                    sfx_play3d(580.0, 0.16, 1, 35, pad.x, pad.y, pad.z, 25.0, 0.0);
+                    sfx_play3d(340.0, 920.0, 240, 0, 0.95, pad.x, pad.y, pad.z, 32.0);
                 }
                 jp = jp + 1;
             }
@@ -529,7 +563,7 @@ fn main() {
                         combo_timer = 4.5;
                         score = score + 100 * combo;
                         let pitch = 480.0 + to_f32(combo) * 65.0;
-                        sfx_play3d(pitch, 0.11, 1, 34, cr.x, cr.y, cr.z, 28.0, 0.0);
+                        sfx_play3d(pitch, pitch * 1.5, 190, 0, 0.95, cr.x, cr.y, cr.z, 35.0);
                     }
                 }
                 ci = ci + 1;
@@ -573,7 +607,7 @@ fn main() {
                             w.banished_timer = 7.0;
                             score = score + 250;
                             stamina = clamp01(stamina + 0.4);
-                            sfx_play3d(720.0, 0.14, 1, 36, w.x, w.y, w.z, 25.0, 0.0);
+                            sfx_play3d(880.0, 280.0, 220, 1, 0.90, w.x, w.y, w.z, 32.0);
                         } else if hurt_invuln <= 0.0 {
                             hp = hp - 1;
                             combo = 0;
@@ -583,7 +617,7 @@ fn main() {
                                 vx = (pdx / pd) * 14.0;
                                 vz = (pdz / pd) * 14.0;
                             }
-                            sfx_play(150.0, 0.22, 2, 38, 0.0);
+                            sfx_play(190.0, 85.0, 260, 2, 0.90);
                             if hp <= 0 {
                                 game_state = 2;
                             }
@@ -615,20 +649,31 @@ fn main() {
             }
         }
 
-        // 4. Camera setup (3rd-person follow OR showcase orbit)
-        if orbit_mode {
+        // 4. Camera setup (0 = 3rd-person mouse follow, 1 = 1st-person head cam, 2 = orbit)
+        let mut run_bob: f32 = 0.0;
+        if grounded && (abs(vx) + abs(vz) > 1.0) { run_bob = abs(sin(sim_time * 13.0)) * 0.12; }
+        if cam_mode == 2 {
             let ex = cos(orbit_angle) * 18.0;
             let ez = sin(orbit_angle) * 18.0;
             let ey = gfx.meadow_height(ex, ez, hill_amp) + 5.2;
             gfx.set_camera(ex, ey, ez, px, py + 1.2, pz, 56.0);
+        } else if cam_mode == 1 {
+            // First-person eye camera looking along (cam_yaw, cam_pitch)
+            let eye_y = py + 1.52 + run_bob;
+            let look_x = -sin(cam_yaw) * cos(cam_pitch);
+            let look_y = -sin(cam_pitch);
+            let look_z = -cos(cam_yaw) * cos(cam_pitch);
+            gfx.set_camera(px, eye_y, pz, px + look_x * 10.0, eye_y + look_y * 10.0, pz + look_z * 10.0, 72.0);
         } else {
+            // Third-person mouse-controlled orbit follow camera
             let cam_dist: f32 = 8.8;
-            let ex = px + sin(cam_yaw) * cam_dist;
-            let ez = pz + cos(cam_yaw) * cam_dist;
-            let ground_cam = gfx.meadow_height(ex, ez, hill_amp) + 1.2;
-            let mut ey = py + 4.0;
+            let horiz = cam_dist * cos(cam_pitch);
+            let ex = px + sin(cam_yaw) * horiz;
+            let ez = pz + cos(cam_yaw) * horiz;
+            let ground_cam = gfx.meadow_height(ex, ez, hill_amp) + 1.1;
+            let mut ey = py + 1.65 + sin(cam_pitch) * cam_dist;
             if ey < ground_cam { ey = ground_cam; }
-            gfx.set_camera(ex, ey, ez, px, py + 1.25, pz, 58.0);
+            gfx.set_camera(ex, ey, ez, px, py + 1.35, pz, 58.0);
         }
         gfx.set_env(sim_time, wind, day_hour);
 
@@ -738,10 +783,10 @@ fn main() {
         } else if hurt_invuln > 0.0 {
             pr = 1.0; pg = 0.28; pb = 0.28; pem = 1.2;
         }
-        let mut run_bob: f32 = 0.0;
-        if grounded && (abs(vx) + abs(vz) > 1.0) { run_bob = abs(sin(sim_time * 13.0)) * 0.12; }
-        gfx.draw_mesh_ex(player_body, px, py + 0.02 + run_bob, pz, player_yaw, 1.0, 1.0, 1.0, pr, pg, pb, 0.2, 0.3, pem);
-        gfx.draw_mesh_ex(player_head, px, py + 1.42 + run_bob, pz, player_yaw, 1.0, 1.0, 1.0, 0.98, 0.94, 0.86, 0.1, 0.35, pem * 0.5);
+        if cam_mode != 1 {
+            gfx.draw_mesh_ex(player_body, px, py + 0.02 + run_bob, pz, player_yaw, 1.0, 1.0, 1.0, pr, pg, pb, 0.2, 0.3, pem);
+            gfx.draw_mesh_ex(player_head, px, py + 1.42 + run_bob, pz, player_yaw, 1.0, 1.0, 1.0, 0.98, 0.94, 0.86, 0.1, 0.35, pem * 0.5);
+        }
 
         // 6. OpenGL 3.3 Core 2D HUD + Live Radar Minimap
         gfx.hud_rect(18.0, 18.0, 376.0, 144.0, 0.04, 0.07, 0.12, 0.78);
@@ -811,9 +856,15 @@ fn main() {
             gfx.hud_text(460.0, 385.0, 2.2, 0.85, 0.92, 1.0, "PRESS R TO RESTART");
         }
 
+        // Subtle crosshair in 1st-person mode
+        if cam_mode == 1 && game_state == 0 {
+            gfx.hud_rect(638.0, 352.0, 4.0, 16.0, 1.0, 1.0, 1.0, 0.75);
+            gfx.hud_rect(632.0, 358.0, 16.0, 4.0, 1.0, 1.0, 1.0, 0.75);
+        }
+
         // Bottom Controls Bar
         gfx.hud_rect(18.0, 672.0, 1244.0, 32.0, 0.04, 0.07, 0.12, 0.78);
-        gfx.hud_text(32.0, 682.0, 1.7, 0.86, 0.92, 0.98, "WASD MOVE   SPACE JUMP   SHIFT DASH (BANISH WISPS!)   Q/E CAM   1-3 LEVEL   C ORBIT   R RESTART");
+        gfx.hud_text(32.0, 682.0, 1.65, 0.86, 0.92, 0.98, "WASD MOVE  MOUSE LOOK  C PERSPECTIVE  TAB CURSOR  SPACE JUMP  SHIFT DASH  1-3 LVL  R RESTART");
 
         gfx.end_frame();
     }
