@@ -1,0 +1,64 @@
+// cadl-debug v1.0.0 — Official CADL F3 Debug Overlay, Gizmos, Sliders & Dev Console Package
+
+import "c:../include/cadl_debug.h";
+
+extern fn cadl_dbg_reset();
+extern fn cadl_dbg_set_visible(visible: i32);
+extern fn cadl_dbg_toggle_visible();
+extern fn cadl_dbg_visible() -> i32;
+extern fn cadl_dbg_begin_frame(frame_ms: f32);
+extern fn cadl_dbg_draw_line(ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, rgba: i32);
+extern fn cadl_dbg_draw_box(cx: f32, cy: f32, cz: f32, hx: f32, hy: f32, hz: f32, rgba: i32);
+extern fn cadl_dbg_draw_sphere(cx: f32, cy: f32, cz: f32, radius: f32, rgba: i32);
+extern fn cadl_dbg_draw_ray(ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, len: f32, rgba: i32);
+extern fn cadl_dbg_gizmo_count() -> i32;
+extern fn cadl_dbg_gizmo_kind(idx: i32) -> i32;
+extern fn cadl_dbg_slider(name: str, default_val: f32, min_v: f32, max_v: f32) -> f32;
+extern fn cadl_dbg_set_var(name: str, val: f32);
+extern fn cadl_dbg_get_var(name: str, default_val: f32) -> f32;
+extern fn cadl_dbg_var_count() -> i32;
+extern fn cadl_dbg_avg_ms() -> f32;
+extern fn cadl_dbg_p99_ms() -> f32;
+extern fn cadl_dbg_fps() -> f32;
+extern fn cadl_dbg_console_log(msg: str);
+extern fn cadl_dbg_console_exec(cmd_line: str) -> i32;
+extern fn cadl_dbg_console_log_count() -> i32;
+extern fn cadl_dbg_console_last_log() -> str;
+
+pub fn dbg_reset() { cadl_dbg_reset(); }
+pub fn dbg_set_visible(v: bool) {
+    let f: i32 = 0; if v { f = 1; }
+    cadl_dbg_set_visible(f);
+}
+pub fn dbg_toggle_visible() { cadl_dbg_toggle_visible(); }
+pub fn dbg_visible() -> bool { return cadl_dbg_visible() != 0; }
+pub fn dbg_begin_frame(frame_ms: f32) { cadl_dbg_begin_frame(frame_ms); }
+
+pub fn dbg_draw_line(a: vec3, b: vec3, rgba: i32) { cadl_dbg_draw_line(a.x, a.y, a.z, b.x, b.y, b.z, rgba); }
+pub fn dbg_draw_box(center: vec3, half_ext: vec3, rgba: i32) {
+    cadl_dbg_draw_box(center.x, center.y, center.z, half_ext.x, half_ext.y, half_ext.z, rgba);
+}
+pub fn dbg_draw_sphere(center: vec3, radius: f32, rgba: i32) {
+    cadl_dbg_draw_sphere(center.x, center.y, center.z, radius, rgba);
+}
+pub fn dbg_draw_ray(origin: vec3, dir: vec3, len: f32, rgba: i32) {
+    cadl_dbg_draw_ray(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, len, rgba);
+}
+pub fn dbg_gizmo_count() -> i32 { return cadl_dbg_gizmo_count(); }
+pub fn dbg_gizmo_kind(idx: i32) -> i32 { return cadl_dbg_gizmo_kind(idx); }
+
+pub fn dbg_slider(name: str, default_val: f32, min_v: f32, max_v: f32) -> f32 {
+    return cadl_dbg_slider(name, default_val, min_v, max_v);
+}
+pub fn dbg_set_var(name: str, val: f32) { cadl_dbg_set_var(name, val); }
+pub fn dbg_get_var(name: str, default_val: f32) -> f32 { return cadl_dbg_get_var(name, default_val); }
+pub fn dbg_var_count() -> i32 { return cadl_dbg_var_count(); }
+
+pub fn dbg_avg_ms() -> f32 { return cadl_dbg_avg_ms(); }
+pub fn dbg_p99_ms() -> f32 { return cadl_dbg_p99_ms(); }
+pub fn dbg_fps() -> f32 { return cadl_dbg_fps(); }
+
+pub fn dbg_console_log(msg: str) { cadl_dbg_console_log(msg); }
+pub fn dbg_console_exec(cmd_line: str) -> bool { return cadl_dbg_console_exec(cmd_line) != 0; }
+pub fn dbg_console_log_count() -> i32 { return cadl_dbg_console_log_count(); }
+pub fn dbg_console_last_log() -> str { return cadl_dbg_console_last_log(); }

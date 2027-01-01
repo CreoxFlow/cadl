@@ -1,0 +1,74 @@
+// cadl-anim v1.0.0 — Official CADL 2D Sprite State Machine, 3D Skeletal Blend & IK Package
+
+import "c:../include/cadl_anim.h";
+
+extern fn cadl_anim_reset();
+extern fn cadl_anim_sprite_create(sheet_cols: i32, sheet_rows: i32) -> i32;
+extern fn cadl_anim_sprite_add_state(sm: i32, name: str, start_frame: i32, frame_count: i32, fps: f32, loop: i32) -> i32;
+extern fn cadl_anim_sprite_play(sm: i32, name: str);
+extern fn cadl_anim_sprite_update(sm: i32, dt: f32);
+extern fn cadl_anim_sprite_frame(sm: i32) -> i32;
+extern fn cadl_anim_sprite_finished(sm: i32) -> i32;
+extern fn cadl_anim_sprite_u0(sm: i32) -> f32;
+extern fn cadl_anim_sprite_v0(sm: i32) -> f32;
+extern fn cadl_anim_sprite_u1(sm: i32) -> f32;
+extern fn cadl_anim_sprite_v1(sm: i32) -> f32;
+extern fn cadl_anim_skel_create(joint_count: i32) -> i32;
+extern fn cadl_anim_skel_set_pose(sk: i32, slot: i32, joint: i32, x: f32, y: f32, z: f32);
+extern fn cadl_anim_skel_blend(sk: i32, slot_a: i32, slot_b: i32, weight: f32);
+extern fn cadl_anim_skel_out_x(sk: i32, joint: i32) -> f32;
+extern fn cadl_anim_skel_out_y(sk: i32, joint: i32) -> f32;
+extern fn cadl_anim_skel_out_z(sk: i32, joint: i32) -> f32;
+extern fn cadl_anim_ik2_solve(rx: f32, ry: f32, rz: f32, len1: f32, len2: f32, tx: f32, ty: f32, tz: f32, px: f32, py: f32, pz: f32);
+extern fn cadl_anim_ik2_mid_x() -> f32;
+extern fn cadl_anim_ik2_mid_y() -> f32;
+extern fn cadl_anim_ik2_mid_z() -> f32;
+extern fn cadl_anim_ik2_end_x() -> f32;
+extern fn cadl_anim_ik2_end_y() -> f32;
+extern fn cadl_anim_ik2_end_z() -> f32;
+extern fn cadl_anim_fabrik_create(joint_count: i32) -> i32;
+extern fn cadl_anim_fabrik_set_joint(ch: i32, idx: i32, x: f32, y: f32, z: f32);
+extern fn cadl_anim_fabrik_solve(ch: i32, tx: f32, ty: f32, tz: f32, max_iters: i32, tol: f32) -> i32;
+extern fn cadl_anim_fabrik_x(ch: i32, idx: i32) -> f32;
+extern fn cadl_anim_fabrik_y(ch: i32, idx: i32) -> f32;
+extern fn cadl_anim_fabrik_z(ch: i32, idx: i32) -> f32;
+
+pub fn anim_reset() { cadl_anim_reset(); }
+pub fn anim_sprite_create(cols: i32, rows: i32) -> i32 { return cadl_anim_sprite_create(cols, rows); }
+pub fn anim_sprite_add_state(sm: i32, name: str, start_frame: i32, frame_count: i32, fps: f32, loop: bool) -> i32 {
+    let l: i32 = 0; if loop { l = 1; }
+    return cadl_anim_sprite_add_state(sm, name, start_frame, frame_count, fps, l);
+}
+pub fn anim_sprite_play(sm: i32, name: str) { cadl_anim_sprite_play(sm, name); }
+pub fn anim_sprite_update(sm: i32, dt: f32) { cadl_anim_sprite_update(sm, dt); }
+pub fn anim_sprite_frame(sm: i32) -> i32 { return cadl_anim_sprite_frame(sm); }
+pub fn anim_sprite_finished(sm: i32) -> bool { return cadl_anim_sprite_finished(sm) != 0; }
+pub fn anim_sprite_uv(sm: i32) -> vec4 {
+    return vec4(cadl_anim_sprite_u0(sm), cadl_anim_sprite_v0(sm), cadl_anim_sprite_u1(sm), cadl_anim_sprite_v1(sm));
+}
+
+pub fn anim_skel_create(joint_count: i32) -> i32 { return cadl_anim_skel_create(joint_count); }
+pub fn anim_skel_set_pose(sk: i32, slot: i32, joint: i32, pos: vec3) {
+    cadl_anim_skel_set_pose(sk, slot, joint, pos.x, pos.y, pos.z);
+}
+pub fn anim_skel_blend(sk: i32, slot_a: i32, slot_b: i32, weight: f32) {
+    cadl_anim_skel_blend(sk, slot_a, slot_b, weight);
+}
+pub fn anim_skel_joint(sk: i32, joint: i32) -> vec3 {
+    return vec3(cadl_anim_skel_out_x(sk, joint), cadl_anim_skel_out_y(sk, joint), cadl_anim_skel_out_z(sk, joint));
+}
+
+pub fn anim_ik2_solve(root: vec3, len1: f32, len2: f32, target: vec3, pole: vec3) {
+    cadl_anim_ik2_solve(root.x, root.y, root.z, len1, len2, target.x, target.y, target.z, pole.x, pole.y, pole.z);
+}
+pub fn anim_ik2_mid() -> vec3 { return vec3(cadl_anim_ik2_mid_x(), cadl_anim_ik2_mid_y(), cadl_anim_ik2_mid_z()); }
+pub fn anim_ik2_end() -> vec3 { return vec3(cadl_anim_ik2_end_x(), cadl_anim_ik2_end_y(), cadl_anim_ik2_end_z()); }
+
+pub fn anim_fabrik_create(joint_count: i32) -> i32 { return cadl_anim_fabrik_create(joint_count); }
+pub fn anim_fabrik_set_joint(ch: i32, idx: i32, p: vec3) { cadl_anim_fabrik_set_joint(ch, idx, p.x, p.y, p.z); }
+pub fn anim_fabrik_solve(ch: i32, target: vec3, max_iters: i32, tol: f32) -> i32 {
+    return cadl_anim_fabrik_solve(ch, target.x, target.y, target.z, max_iters, tol);
+}
+pub fn anim_fabrik_joint(ch: i32, idx: i32) -> vec3 {
+    return vec3(cadl_anim_fabrik_x(ch, idx), cadl_anim_fabrik_y(ch, idx), cadl_anim_fabrik_z(ch, idx));
+}

@@ -64,6 +64,34 @@
       "tag": "v16.0.0",
       "subdir": "packages/cadl-save",
       "description": "Save slots, settings files, JSON & compressed binary serialization with checksums and schema-version migration"
+    },
+    "cadl-tween": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-tween",
+      "description": "Easing curves, chained timelines, spring dampers, and hitstop/cooldown timers"
+    },
+    "cadl-particles": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-particles",
+      "description": "SoA-backed particle emitters (bursts, trails, sparks, smoke, weather) with color/size curves and attractors"
+    },
+    "cadl-anim": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-anim",
+      "description": "2D sprite-sheet state machines plus 3D glTF skeletal blending and 2-bone / FABRIK inverse kinematics"
+    },
+    "cadl-debug": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-debug",
+      "description": "Toggleable F3 debug overlay with 3D wireframe gizmos, live variable sliders, FPS/frame-time graph, and dev console"
     }
   }
 }

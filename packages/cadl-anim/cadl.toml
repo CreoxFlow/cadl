@@ -1,0 +1,5 @@
+[package]
+name = "cadl-anim"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "2D sprite-sheet state machines plus 3D glTF skeletal pose blending and 2-bone / FABRIK inverse kinematics"

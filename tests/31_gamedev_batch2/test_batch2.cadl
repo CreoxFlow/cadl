@@ -1,0 +1,231 @@
+// CADL Game-Dev Batch 2 Integration Test
+// Verifies cadl-tween, cadl-particles, cadl-anim, and cadl-debug end-to-end.
+
+import "../../packages/cadl-tween/src/lib.cadl";
+import "../../packages/cadl-particles/src/lib.cadl";
+import "../../packages/cadl-anim/src/lib.cadl";
+import "../../packages/cadl-debug/src/lib.cadl";
+
+fn main() -> i32 {
+    // ------------------------------------------------------------------------
+    // 1. cadl-tween: easing curves, timelines, spring dampers, hitstop & cooldowns
+    // ------------------------------------------------------------------------
+    tween_reset();
+    let ob = ease_out_back(0.6);
+    let ioc = ease_in_out_cubic(0.5);
+    if ob <= 1.0 || ioc < 0.49 || ioc > 0.51 {
+        println("FAIL: cadl-tween easing curve values unexpected");
+        return 11;
+    }
+
+    let tl = timeline_create(false);
+    timeline_add(tl, 0.0, 10.0, 0.5, 0);
+    timeline_add(tl, 10.0, 20.0, 0.5, 2);
+    timeline_update(tl, 0.25);
+    if timeline_value(tl) < 4.9 || timeline_value(tl) > 5.1 || timeline_done(tl) {
+        println("FAIL: cadl-tween timeline midpoint mismatch");
+        return 12;
+    }
+    timeline_update(tl, 0.80);
+    if !timeline_done(tl) || timeline_value(tl) < 19.9 {
+        println("FAIL: cadl-tween timeline completion failed");
+        return 13;
+    }
+
+    let sp = spring_create(0.0, 150.0, 16.0);
+    spring_set_target(sp, 10.0);
+    let si: i32 = 0;
+    while si < 60 {
+        spring_update(sp, 0.016);
+        si = si + 1;
+    }
+    if spring_value(sp) < 9.5 || spring_value(sp) > 10.5 {
+        println("FAIL: cadl-tween spring did not converge");
+        return 14;
+    }
+
+    hitstop_trigger(0.05);
+    if !hitstop_active() || hitstop_filter_dt(0.03) != 0.0 {
+        println("FAIL: cadl-tween hitstop did not freeze dt");
+        return 15;
+    }
+    hitstop_filter_dt(0.03);
+    if hitstop_active() || hitstop_filter_dt(0.016) < 0.015 {
+        println("FAIL: cadl-tween hitstop did not resume");
+        return 16;
+    }
+
+    cooldown_start("dash", 0.5);
+    if cooldown_ready("dash") {
+        println("FAIL: cadl-tween cooldown should not be ready");
+        return 17;
+    }
+    cooldown_update_all(0.6);
+    if !cooldown_ready("dash") {
+        println("FAIL: cadl-tween cooldown should be ready after 0.6s");
+        return 18;
+    }
+    println("  [OK] cadl-tween (easings, timelines, spring dampers, hitstop, cooldowns)");
+
+    // ------------------------------------------------------------------------
+    // 2. cadl-particles: SoA bursts, continuous rate, curves, attractor & cull
+    // ------------------------------------------------------------------------
+    pt_reset();
+    let em = pt_create_emitter(vec3(0.0, 5.0, 0.0), 100.0, 0.5);
+    pt_set_velocity(em, vec3(0.0, 2.0, 0.0), 0.5);
+    pt_set_forces(em, -9.81, 0.1);
+    pt_set_size_curve(em, 1.0, 0.2);
+    pt_set_color_curve(em, vec4(1.0, 0.8, 0.2, 1.0), vec4(1.0, 0.1, 0.0, 0.0));
+    pt_set_attractor(em, vec3(10.0, 5.0, 0.0), 15.0);
+    pt_burst(em, 200);
+    if pt_alive_count() != 200 {
+        println("FAIL: cadl-particles burst count mismatch");
+        return 21;
+    }
+    pt_step(0.25);
+    if pt_alive_count() < 220 {
+        println("FAIL: cadl-particles continuous emission failed");
+        return 22;
+    }
+    let sz_mid = pt_size(0);
+    let col_mid = pt_color(0);
+    if sz_mid > 0.7 || sz_mid < 0.5 || col_mid.w > 0.6 || col_mid.w < 0.4 {
+        println("FAIL: cadl-particles size/alpha curve mismatch");
+        return 23;
+    }
+    // Attractor at x=+10 should pull particle x positive
+    let p0 = pt_pos(0);
+    if p0.x <= 0.0 {
+        println("FAIL: cadl-particles attractor pull failed");
+        return 24;
+    }
+    // Disable rate and advance past lifetime -> all particles expire cleanly
+    let em2 = pt_create_emitter(vec3(0.0, 0.0, 0.0), 0.0, 0.1);
+    pt_reset();
+    em2 = pt_create_emitter(vec3(0.0, 0.0, 0.0), 0.0, 0.1);
+    pt_burst(em2, 50);
+    pt_step(0.2);
+    if pt_alive_count() != 0 {
+        println("FAIL: cadl-particles swap-remove expiration failed");
+        return 25;
+    }
+    println("  [OK] cadl-particles (SoA bursts, continuous emit, size/color curves, attractors)");
+
+    // ------------------------------------------------------------------------
+    // 3. cadl-anim: 2D sprite state machine, 3D skeletal blend, 2-bone & FABRIK IK
+    // ------------------------------------------------------------------------
+    anim_reset();
+    let sm = anim_sprite_create(4, 2);
+    anim_sprite_add_state(sm, "idle", 0, 4, 8.0, true);
+    anim_sprite_add_state(sm, "attack", 4, 3, 10.0, false);
+    anim_sprite_update(sm, 0.25);
+    if anim_sprite_frame(sm) != 2 {
+        println("FAIL: cadl-anim sprite loop frame mismatch");
+        return 31;
+    }
+    anim_sprite_play(sm, "attack");
+    anim_sprite_update(sm, 0.5);
+    if anim_sprite_frame(sm) != 6 || !anim_sprite_finished(sm) {
+        println("FAIL: cadl-anim one-shot attack finish failed");
+        return 32;
+    }
+    let uv = anim_sprite_uv(sm);
+    if uv.x < 0.49 || uv.x > 0.51 || uv.y < 0.49 || uv.y > 0.51 {
+        println("FAIL: cadl-anim sprite UV rect mismatch");
+        return 33;
+    }
+
+    let sk = anim_skel_create(4);
+    anim_skel_set_pose(sk, 0, 1, vec3(0.0, 0.0, 0.0));
+    anim_skel_set_pose(sk, 1, 1, vec3(10.0, 4.0, -2.0));
+    anim_skel_blend(sk, 0, 1, 0.5);
+    let bj = anim_skel_joint(sk, 1);
+    if bj.x < 4.9 || bj.x > 5.1 || bj.y < 1.9 || bj.y > 2.1 {
+        println("FAIL: cadl-anim skeletal blend mismatch");
+        return 34;
+    }
+
+    // 2-bone IK: root (0,0,0), lengths 1+1, target (1.414, 0, 0), pole (0,1,0) -> mid y > 0.5
+    anim_ik2_solve(vec3(0.0, 0.0, 0.0), 1.0, 1.0, vec3(1.4142, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    let mid = anim_ik2_mid();
+    let endp = anim_ik2_end();
+    if mid.y < 0.65 || endp.x < 1.40 || endp.x > 1.43 {
+        println("FAIL: cadl-anim 2-bone IK mismatch");
+        return 35;
+    }
+
+    // 4-joint FABRIK chain (total length 3.0) reaching target (2.0, 1.0, 0.0)
+    let ch = anim_fabrik_create(4);
+    anim_fabrik_set_joint(ch, 0, vec3(0.0, 0.0, 0.0));
+    anim_fabrik_set_joint(ch, 1, vec3(1.0, 0.0, 0.0));
+    anim_fabrik_set_joint(ch, 2, vec3(2.0, 0.0, 0.0));
+    anim_fabrik_set_joint(ch, 3, vec3(3.0, 0.0, 0.0));
+    anim_fabrik_solve(ch, vec3(2.0, 1.0, 0.0), 12, 0.01);
+    let tip = anim_fabrik_joint(ch, 3);
+    let dx = tip.x - 2.0;
+    let dy = tip.y - 1.0;
+    if dx * dx + dy * dy > 0.01 {
+        println("FAIL: cadl-anim FABRIK solver did not reach target");
+        return 36;
+    }
+    println("  [OK] cadl-anim (2D sprite SM, 3D skeletal blend, 2-bone analytical IK, FABRIK IK)");
+
+    // ------------------------------------------------------------------------
+    // 4. cadl-debug: F3 toggle, 3D wireframe gizmos, live sliders, FPS & console
+    // ------------------------------------------------------------------------
+    dbg_reset();
+    dbg_begin_frame(16.0);
+    // When overlay is hidden, gizmos are no-op (zero overhead)
+    dbg_draw_box(vec3(0.0, 1.0, 0.0), vec3(0.5, 1.0, 0.5), 16711935);
+    if dbg_gizmo_count() != 0 {
+        println("FAIL: cadl-debug gizmos should be skipped when hidden");
+        return 41;
+    }
+
+    dbg_toggle_visible();
+    if !dbg_visible() {
+        println("FAIL: cadl-debug toggle failed");
+        return 42;
+    }
+    dbg_begin_frame(16.0);
+    dbg_draw_box(vec3(0.0, 1.0, 0.0), vec3(0.5, 1.0, 0.5), 16711935);
+    dbg_draw_ray(vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), 10.0, 65535);
+    dbg_draw_sphere(vec3(3.0, 0.0, 0.0), 1.5, 16776960);
+    dbg_draw_line(vec3(0.0, 0.0, 0.0), vec3(5.0, 0.0, 0.0), 255);
+    if dbg_gizmo_count() != 4 || dbg_gizmo_kind(0) != 2 || dbg_gizmo_kind(1) != 4 {
+        println("FAIL: cadl-debug gizmo buffer mismatch");
+        return 43;
+    }
+
+    let grav = dbg_slider("gravity", -9.81, -30.0, 0.0);
+    if grav < -9.9 || grav > -9.7 {
+        println("FAIL: cadl-debug slider default mismatch");
+        return 44;
+    }
+    // Live tweak via in-game dev console!
+    if !dbg_console_exec("set gravity -15.5") {
+        println("FAIL: cadl-debug console set failed");
+        return 45;
+    }
+    let grav2 = dbg_slider("gravity", -9.81, -30.0, 0.0);
+    if grav2 < -15.6 || grav2 > -15.4 {
+        println("FAIL: cadl-debug console live slider update failed");
+        return 46;
+    }
+
+    // Record frame times and verify FPS / p99
+    let fi: i32 = 0;
+    while fi < 20 {
+        dbg_begin_frame(16.666);
+        fi = fi + 1;
+    }
+    dbg_begin_frame(33.333);
+    if dbg_fps() < 45.0 || dbg_fps() > 65.0 || dbg_p99_ms() < 30.0 {
+        println("FAIL: cadl-debug FPS / p99 metrics mismatch");
+        return 47;
+    }
+    println("  [OK] cadl-debug (F3 toggle, 3D gizmos, live sliders, FPS/p99 graph, dev console)");
+
+    println("[Game-Dev Batch 2] ALL 4 PACKAGES VERIFIED!");
+    return 0;
+}

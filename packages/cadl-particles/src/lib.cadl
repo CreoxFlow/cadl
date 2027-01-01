@@ -1,0 +1,45 @@
+// cadl-particles v1.0.0 — Official CADL SoA Particle Emitter Package
+
+import "c:../include/cadl_particles.h";
+
+extern fn cadl_pt_reset();
+extern fn cadl_pt_create_emitter(x: f32, y: f32, z: f32, rate_per_sec: f32, life_sec: f32) -> i32;
+extern fn cadl_pt_set_pos(em: i32, x: f32, y: f32, z: f32);
+extern fn cadl_pt_set_velocity(em: i32, vx: f32, vy: f32, vz: f32, spread: f32);
+extern fn cadl_pt_set_forces(em: i32, gravity_y: f32, drag: f32);
+extern fn cadl_pt_set_size_curve(em: i32, start_size: f32, end_size: f32);
+extern fn cadl_pt_set_color_curve(em: i32, r0: f32, g0: f32, b0: f32, a0: f32, r1: f32, g1: f32, b1: f32, a1: f32);
+extern fn cadl_pt_set_attractor(em: i32, ax: f32, ay: f32, az: f32, strength: f32);
+extern fn cadl_pt_burst(em: i32, count: i32);
+extern fn cadl_pt_step(dt: f32);
+extern fn cadl_pt_alive_count() -> i32;
+extern fn cadl_pt_x(idx: i32) -> f32;
+extern fn cadl_pt_y(idx: i32) -> f32;
+extern fn cadl_pt_z(idx: i32) -> f32;
+extern fn cadl_pt_size(idx: i32) -> f32;
+extern fn cadl_pt_alpha(idx: i32) -> f32;
+extern fn cadl_pt_r(idx: i32) -> f32;
+extern fn cadl_pt_g(idx: i32) -> f32;
+extern fn cadl_pt_b(idx: i32) -> f32;
+
+pub fn pt_reset() { cadl_pt_reset(); }
+pub fn pt_create_emitter(pos: vec3, rate_per_sec: f32, life_sec: f32) -> i32 {
+    return cadl_pt_create_emitter(pos.x, pos.y, pos.z, rate_per_sec, life_sec);
+}
+pub fn pt_set_pos(em: i32, pos: vec3) { cadl_pt_set_pos(em, pos.x, pos.y, pos.z); }
+pub fn pt_set_velocity(em: i32, vel: vec3, spread: f32) { cadl_pt_set_velocity(em, vel.x, vel.y, vel.z, spread); }
+pub fn pt_set_forces(em: i32, gravity_y: f32, drag: f32) { cadl_pt_set_forces(em, gravity_y, drag); }
+pub fn pt_set_size_curve(em: i32, start_size: f32, end_size: f32) { cadl_pt_set_size_curve(em, start_size, end_size); }
+pub fn pt_set_color_curve(em: i32, start_rgba: vec4, end_rgba: vec4) {
+    cadl_pt_set_color_curve(em, start_rgba.x, start_rgba.y, start_rgba.z, start_rgba.w,
+                            end_rgba.x, end_rgba.y, end_rgba.z, end_rgba.w);
+}
+pub fn pt_set_attractor(em: i32, target: vec3, strength: f32) {
+    cadl_pt_set_attractor(em, target.x, target.y, target.z, strength);
+}
+pub fn pt_burst(em: i32, count: i32) { cadl_pt_burst(em, count); }
+pub fn pt_step(dt: f32) { cadl_pt_step(dt); }
+pub fn pt_alive_count() -> i32 { return cadl_pt_alive_count(); }
+pub fn pt_pos(idx: i32) -> vec3 { return vec3(cadl_pt_x(idx), cadl_pt_y(idx), cadl_pt_z(idx)); }
+pub fn pt_size(idx: i32) -> f32 { return cadl_pt_size(idx); }
+pub fn pt_color(idx: i32) -> vec4 { return vec4(cadl_pt_r(idx), cadl_pt_g(idx), cadl_pt_b(idx), cadl_pt_alpha(idx)); }

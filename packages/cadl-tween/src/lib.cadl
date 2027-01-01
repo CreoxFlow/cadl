@@ -1,0 +1,62 @@
+// cadl-tween v1.0.0 — Official CADL Easing, Timelines, Springs & Hitstop Package
+
+import "c:../include/cadl_tween.h";
+
+extern fn cadl_tween_reset();
+extern fn cadl_ease(kind: i32, t: f32) -> f32;
+extern fn cadl_timeline_create(loop: i32) -> i32;
+extern fn cadl_timeline_add(tl: i32, from_v: f32, to_v: f32, duration: f32, ease_kind: i32);
+extern fn cadl_timeline_update(tl: i32, dt: f32);
+extern fn cadl_timeline_value(tl: i32) -> f32;
+extern fn cadl_timeline_done(tl: i32) -> i32;
+extern fn cadl_timeline_restart(tl: i32);
+extern fn cadl_spring_create(initial: f32, stiffness: f32, damping: f32) -> i32;
+extern fn cadl_spring_set_target(sp: i32, target: f32);
+extern fn cadl_spring_impulse(sp: i32, vel_delta: f32);
+extern fn cadl_spring_update(sp: i32, dt: f32) -> f32;
+extern fn cadl_spring_value(sp: i32) -> f32;
+extern fn cadl_hitstop_trigger(duration_sec: f32);
+extern fn cadl_hitstop_filter_dt(raw_dt: f32) -> f32;
+extern fn cadl_hitstop_active() -> i32;
+extern fn cadl_cooldown_start(name: str, duration_sec: f32);
+extern fn cadl_cooldown_update_all(dt: f32);
+extern fn cadl_cooldown_ready(name: str) -> i32;
+extern fn cadl_cooldown_remaining(name: str) -> f32;
+
+pub fn tween_reset() { cadl_tween_reset(); }
+pub fn ease_linear(t: f32) -> f32 { return cadl_ease(0, t); }
+pub fn ease_in_quad(t: f32) -> f32 { return cadl_ease(1, t); }
+pub fn ease_out_quad(t: f32) -> f32 { return cadl_ease(2, t); }
+pub fn ease_in_out_cubic(t: f32) -> f32 { return cadl_ease(3, t); }
+pub fn ease_out_back(t: f32) -> f32 { return cadl_ease(4, t); }
+pub fn ease_out_elastic(t: f32) -> f32 { return cadl_ease(5, t); }
+pub fn ease_out_bounce(t: f32) -> f32 { return cadl_ease(6, t); }
+
+pub fn timeline_create(loop: bool) -> i32 {
+    let l: i32 = 0; if loop { l = 1; }
+    return cadl_timeline_create(l);
+}
+pub fn timeline_add(tl: i32, from_v: f32, to_v: f32, duration: f32, ease_kind: i32) {
+    cadl_timeline_add(tl, from_v, to_v, duration, ease_kind);
+}
+pub fn timeline_update(tl: i32, dt: f32) { cadl_timeline_update(tl, dt); }
+pub fn timeline_value(tl: i32) -> f32 { return cadl_timeline_value(tl); }
+pub fn timeline_done(tl: i32) -> bool { return cadl_timeline_done(tl) != 0; }
+pub fn timeline_restart(tl: i32) { cadl_timeline_restart(tl); }
+
+pub fn spring_create(initial: f32, stiffness: f32, damping: f32) -> i32 {
+    return cadl_spring_create(initial, stiffness, damping);
+}
+pub fn spring_set_target(sp: i32, target: f32) { cadl_spring_set_target(sp, target); }
+pub fn spring_impulse(sp: i32, vel_delta: f32) { cadl_spring_impulse(sp, vel_delta); }
+pub fn spring_update(sp: i32, dt: f32) -> f32 { return cadl_spring_update(sp, dt); }
+pub fn spring_value(sp: i32) -> f32 { return cadl_spring_value(sp); }
+
+pub fn hitstop_trigger(duration_sec: f32) { cadl_hitstop_trigger(duration_sec); }
+pub fn hitstop_filter_dt(raw_dt: f32) -> f32 { return cadl_hitstop_filter_dt(raw_dt); }
+pub fn hitstop_active() -> bool { return cadl_hitstop_active() != 0; }
+
+pub fn cooldown_start(name: str, duration_sec: f32) { cadl_cooldown_start(name, duration_sec); }
+pub fn cooldown_update_all(dt: f32) { cadl_cooldown_update_all(dt); }
+pub fn cooldown_ready(name: str) -> bool { return cadl_cooldown_ready(name) != 0; }
+pub fn cooldown_remaining(name: str) -> f32 { return cadl_cooldown_remaining(name); }

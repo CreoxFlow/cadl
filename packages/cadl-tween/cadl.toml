@@ -1,0 +1,5 @@
+[package]
+name = "cadl-tween"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Easing curves (ease_out_back, ease_in_out_cubic, elastic, bounce), chained timelines, spring dampers, and hitstop/cooldown timers"

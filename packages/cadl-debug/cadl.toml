@@ -1,0 +1,5 @@
+[package]
+name = "cadl-debug"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Toggleable F3 debug overlay with 3D wireframe gizmos, live variable sliders, FPS/frame-time graph, and an in-game dev console"
