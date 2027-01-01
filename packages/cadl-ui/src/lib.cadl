@@ -1,0 +1,56 @@
+// cadl-ui v1.0.0 — Official CADL Immediate-Mode GPU Flexbox UI Package
+
+import "c:../include/cadl_ui.h";
+
+extern fn cadl_ui_begin_frame(screen_w: f32, screen_h: f32, mouse_x: f32, mouse_y: f32, mouse_down: i32, scroll_delta: f32, typed_chars: str);
+extern fn cadl_ui_end_frame();
+extern fn cadl_ui_begin_panel(id: str, x: f32, y: f32, w: f32, h: f32, dir_row: i32, padding: f32, gap: f32);
+extern fn cadl_ui_end_panel();
+extern fn cadl_ui_begin_scroll(id: str, w: f32, h: f32, content_h: f32);
+extern fn cadl_ui_get_scroll_offset(id: str) -> f32;
+extern fn cadl_ui_end_scroll();
+extern fn cadl_ui_label(text: str, w: f32, h: f32);
+extern fn cadl_ui_button(label: str, w: f32, h: f32) -> i32;
+extern fn cadl_ui_slider(label: str, value: f32, min_v: f32, max_v: f32, w: f32, h: f32) -> f32;
+extern fn cadl_ui_text_input(id: str, w: f32, h: f32) -> i32;
+extern fn cadl_ui_text_value(id: str) -> str;
+extern fn cadl_ui_text_set(id: str, initial: str);
+extern fn cadl_ui_draw_cmd_count() -> i32;
+extern fn cadl_ui_draw_cmd_kind(idx: i32) -> i32;
+extern fn cadl_ui_draw_cmd_x(idx: i32) -> f32;
+extern fn cadl_ui_draw_cmd_y(idx: i32) -> f32;
+extern fn cadl_ui_draw_cmd_w(idx: i32) -> f32;
+extern fn cadl_ui_draw_cmd_h(idx: i32) -> f32;
+extern fn cadl_ui_last_widget_x() -> f32;
+extern fn cadl_ui_last_widget_y() -> f32;
+
+pub fn ui_begin_frame(screen_w: f32, screen_h: f32, mouse: vec2, mouse_down: bool, scroll_delta: f32, typed: str) {
+    let md: i32 = 0;
+    if mouse_down { md = 1; }
+    cadl_ui_begin_frame(screen_w, screen_h, mouse.x, mouse.y, md, scroll_delta, typed);
+}
+pub fn ui_end_frame() { cadl_ui_end_frame(); }
+pub fn ui_begin_column(id: str, x: f32, y: f32, w: f32, h: f32, padding: f32, gap: f32) {
+    cadl_ui_begin_panel(id, x, y, w, h, 0, padding, gap);
+}
+pub fn ui_begin_row(id: str, x: f32, y: f32, w: f32, h: f32, padding: f32, gap: f32) {
+    cadl_ui_begin_panel(id, x, y, w, h, 1, padding, gap);
+}
+pub fn ui_end_panel() { cadl_ui_end_panel(); }
+pub fn ui_begin_scroll(id: str, w: f32, h: f32, content_h: f32) { cadl_ui_begin_scroll(id, w, h, content_h); }
+pub fn ui_scroll_offset(id: str) -> f32 { return cadl_ui_get_scroll_offset(id); }
+pub fn ui_end_scroll() { cadl_ui_end_scroll(); }
+pub fn ui_label(text: str, w: f32, h: f32) { cadl_ui_label(text, w, h); }
+pub fn ui_button(label: str, w: f32, h: f32) -> bool { return cadl_ui_button(label, w, h) != 0; }
+pub fn ui_slider(label: str, value: f32, min_v: f32, max_v: f32, w: f32, h: f32) -> f32 {
+    return cadl_ui_slider(label, value, min_v, max_v, w, h);
+}
+pub fn ui_text_input(id: str, w: f32, h: f32) -> bool { return cadl_ui_text_input(id, w, h) != 0; }
+pub fn ui_text_value(id: str) -> str { return cadl_ui_text_value(id); }
+pub fn ui_text_set(id: str, initial: str) { cadl_ui_text_set(id, initial); }
+pub fn ui_draw_cmd_count() -> i32 { return cadl_ui_draw_cmd_count(); }
+pub fn ui_draw_cmd_kind(idx: i32) -> i32 { return cadl_ui_draw_cmd_kind(idx); }
+pub fn ui_draw_cmd_x(idx: i32) -> f32 { return cadl_ui_draw_cmd_x(idx); }
+pub fn ui_draw_cmd_y(idx: i32) -> f32 { return cadl_ui_draw_cmd_y(idx); }
+pub fn ui_last_widget_x() -> f32 { return cadl_ui_last_widget_x(); }
+pub fn ui_last_widget_y() -> f32 { return cadl_ui_last_widget_y(); }

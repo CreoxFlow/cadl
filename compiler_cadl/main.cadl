@@ -5,6 +5,8 @@ import "parser.cadl";
 import "typecheck.cadl";
 import "ownership.cadl";
 import "codegen_glsl.cadl";
+import "codegen_hlsl.cadl";
+import "codegen_unreal.cadl";
 import "codegen_c.cadl";
 import "project.cadl";
 
@@ -22,9 +24,17 @@ fn load_module_recursive(p: Program, filepath: str, loaded: map<str, i32>, manif
 
     let src = file_read(abs_path);
     let prev_imports = p.imports.len;
+    let prev_c_inc = p.c_includes.len;
     parse_file_into(p, src, abs_path);
 
     let dir = path_dirname(abs_path);
+    for ci in prev_c_inc..p.c_includes.len {
+        let chdr = p.c_includes[ci];
+        let cand = path_join(dir, chdr);
+        if file_exists(cand) {
+            p.c_includes[ci] = path_abs(cand);
+        }
+    }
     let new_imports = vec<str>();
     for i in prev_imports..p.imports.len {
         new_imports.push(p.imports[i]);
@@ -151,6 +161,15 @@ fn compile_c_to_native(c_file: str, out_exe: str, profile_mode: bool) -> i32 {
     }
     let args = vec<str>();
     args.push(cc);
+    if is_msvc(cc) {
+        args.push("/nologo");
+        args.push("/O2");
+        args.push("/fp:fast");
+        if profile_mode { args.push("/DCADL_PROFILE=1"); }
+        args.push(c_file);
+        args.push(str_concat("/Fe:", out_exe));
+        return proc_exec_args(args);
+    }
     if is_tinycc(cc) {
         let tcc_dir = path_dirname(path_abs(cc));
         let inc_dir = path_join(tcc_dir, "include");
@@ -188,6 +207,119 @@ fn compile_c_to_native(c_file: str, out_exe: str, profile_mode: bool) -> i32 {
         args.push("-lm");
     }
     return proc_exec_args(args);
+}
+
+fn is_msvc(cc: str) -> bool {
+    let base = path_basename(cc);
+    return str_eq(base, "cl") || str_eq(base, "cl.exe") || str_eq(base, "CL.EXE");
+}
+
+fn compile_c_to_dll(c_file: str, out_dll: str, profile_mode: bool) -> i32 {
+    let cc = find_c_compiler();
+    if str_len(cc) == 0 {
+        eprintln("error[E0500]: No C compiler found (tried gcc, clang, cc, cl, bundled tcc)");
+        return 1;
+    }
+    let args = vec<str>();
+    args.push(cc);
+    if is_msvc(cc) {
+        args.push("/nologo");
+        args.push("/O2");
+        args.push("/fp:fast");
+        args.push("/LD");
+        args.push("/DCADL_BUILDING_DLL=1");
+        args.push("/DCADL_NO_MAIN=1");
+        if profile_mode { args.push("/DCADL_PROFILE=1"); }
+        args.push(c_file);
+        args.push(str_concat("/Fe:", out_dll));
+        return proc_exec_args(args);
+    }
+    if is_tinycc(cc) {
+        let tcc_dir = path_dirname(path_abs(cc));
+        let inc_dir = path_join(tcc_dir, "include");
+        let inc_win = path_join(inc_dir, "winapi");
+        let lib_dir = path_join(tcc_dir, "lib");
+        if fs_is_dir(inc_dir) { args.push(str_concat("-I", inc_dir)); }
+        if fs_is_dir(inc_win) { args.push(str_concat("-I", inc_win)); }
+        if fs_is_dir(lib_dir) { args.push(str_concat("-L", lib_dir)); }
+        args.push("-shared");
+        args.push("-DCADL_BUILDING_DLL=1");
+        args.push("-DCADL_NO_MAIN=1");
+        if profile_mode { args.push("-DCADL_PROFILE=1"); }
+        args.push(c_file);
+        args.push("-o");
+        args.push(out_dll);
+        if !is_windows_host() { args.push("-lm"); }
+        return proc_exec_args(args);
+    }
+    args.push("-O3");
+    args.push("-std=c99");
+    args.push("-shared");
+    if !is_windows_host() { args.push("-fPIC"); }
+    if is_windows_host() {
+        args.push("-mno-avx");
+        args.push("-mstackrealign");
+    }
+    args.push("-DCADL_BUILDING_DLL=1");
+    args.push("-DCADL_NO_MAIN=1");
+    if profile_mode { args.push("-DCADL_PROFILE=1"); }
+    args.push(c_file);
+    args.push("-o");
+    args.push(out_dll);
+    if !is_windows_host() { args.push("-lm"); }
+    return proc_exec_args(args);
+}
+
+fn compile_c_to_static(c_file: str, out_lib: str, profile_mode: bool) -> i32 {
+    let cc = find_c_compiler();
+    if str_len(cc) == 0 {
+        eprintln("error[E0500]: No C compiler found (tried gcc, clang, cc, cl, bundled tcc)");
+        return 1;
+    }
+    let obj_ext = ".o";
+    if is_msvc(cc) { obj_ext = ".obj"; }
+    let obj_file = str_concat(out_lib, obj_ext);
+    let args = vec<str>();
+    args.push(cc);
+    if is_msvc(cc) {
+        args.push("/nologo");
+        args.push("/O2");
+        args.push("/fp:fast");
+        args.push("/c");
+        args.push("/DCADL_NO_MAIN=1");
+        if profile_mode { args.push("/DCADL_PROFILE=1"); }
+        args.push(c_file);
+        args.push(str_concat("/Fo:", obj_file));
+        let rc = proc_exec_args(args);
+        if rc != 0 { return rc; }
+        let lib_args = vec<str>();
+        lib_args.push("lib");
+        lib_args.push("/nologo");
+        lib_args.push(str_concat("/OUT:", out_lib));
+        lib_args.push(obj_file);
+        return proc_exec_args(lib_args);
+    }
+    args.push("-O3");
+    args.push("-std=c99");
+    args.push("-c");
+    if !is_windows_host() { args.push("-fPIC"); }
+    if is_windows_host() {
+        args.push("-mno-avx");
+        args.push("-mstackrealign");
+    }
+    args.push("-DCADL_NO_MAIN=1");
+    if profile_mode { args.push("-DCADL_PROFILE=1"); }
+    args.push(c_file);
+    args.push("-o");
+    args.push(obj_file);
+    let rc = proc_exec_args(args);
+    if rc != 0 { return rc; }
+    let ar_args = vec<str>();
+    ar_args.push("ar");
+    ar_args.push("rcs");
+    ar_args.push(out_lib);
+    ar_args.push(obj_file);
+    return proc_exec_args(ar_args);
 }
 
 fn make_native_web_shell(title: str) -> str {
@@ -244,7 +376,7 @@ fn build_web_native(c_code: str, stem: str, out_path: str) -> i32 {
     return rc;
 }
 
-fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache: bool, web_mode: bool, profile_mode: bool, manifest: CadlManifest) -> i32 {
+fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache: bool, web_mode: bool, profile_mode: bool, lib_mode: i32, manifest: CadlManifest) -> i32 {
     let p = program_new();
     let loaded = map<str, i32>();
     load_module_recursive(p, input_file, loaded, manifest);
@@ -291,6 +423,89 @@ fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache
     let stem = path_stem(input_file);
     if web_mode {
         return build_web_native(c_code, stem, out_path);
+    }
+
+    if str_eq(cmd, "emit-header") {
+        let hdr_code = emit_c_header(p, stem);
+        if str_len(out_path) > 0 {
+            if !file_write(out_path, hdr_code) {
+                eprintln(str_concat("error: Failed to write ", out_path));
+                return 1;
+            }
+            return 0;
+        }
+        println(hdr_code);
+        return 0;
+    }
+
+    if lib_mode == 3 {
+        let plugin_dir = out_path;
+        if str_len(plugin_dir) == 0 {
+            plugin_dir = path_join("Plugins", "CadlBridge");
+        }
+        let bin_plat = "Linux";
+        let dll_basename = str_concat("lib", str_concat(stem, ".so"));
+        if is_windows_host() {
+            bin_plat = "Win64";
+            dll_basename = str_concat(stem, ".dll");
+        }
+        let bin_dir = path_join(path_join(plugin_dir, "Binaries"), bin_plat);
+        dir_create_all(bin_dir);
+        let final_dll = path_join(bin_dir, dll_basename);
+        let tmp_dir = path_join(fs_temp_dir(), "cadl_v16_unreal");
+        dir_create_all(tmp_dir);
+        let tmp_c = path_join(tmp_dir, str_concat(stem, "_ue.c"));
+        if !file_write(tmp_c, c_code) {
+            eprintln(str_concat("error: Failed to write temporary C file ", tmp_c));
+            return 1;
+        }
+        let rc = compile_c_to_dll(tmp_c, final_dll, profile_mode);
+        if rc != 0 {
+            eprintln("error[E0502]: C compiler failed while building Unreal Engine 5 CADL DLL");
+            return rc;
+        }
+        let hdr_code = emit_c_header(p, stem);
+        generate_unreal_plugin_files(p, stem, plugin_dir, dll_basename, hdr_code);
+        println(str_concat("[cadlc-native] Built Unreal Engine 5 plugin at ", str_concat(plugin_dir, str_concat(" (DLL: ", str_concat(final_dll, ")")))));
+        return 0;
+    }
+
+    if lib_mode == 1 || lib_mode == 2 {
+        let final_lib = out_path;
+        if str_len(final_lib) == 0 {
+            if lib_mode == 1 {
+                if is_windows_host() { final_lib = str_concat(stem, ".dll"); }
+                else { final_lib = str_concat("lib", str_concat(stem, ".so")); }
+            } else {
+                if is_windows_host() { final_lib = str_concat(stem, ".lib"); }
+                else { final_lib = str_concat("lib", str_concat(stem, ".a")); }
+            }
+        }
+        let lib_parent = path_dirname(final_lib);
+        if str_len(lib_parent) > 0 && !str_eq(lib_parent, ".") {
+            dir_create_all(lib_parent);
+        }
+        let tmp_dir = path_join(fs_temp_dir(), "cadl_v16_lib");
+        dir_create_all(tmp_dir);
+        let tmp_c = path_join(tmp_dir, str_concat(stem, "_lib.c"));
+        file_write(tmp_c, c_code);
+        let rc = 0;
+        if lib_mode == 1 {
+            rc = compile_c_to_dll(tmp_c, final_lib, profile_mode);
+        } else {
+            rc = compile_c_to_static(tmp_c, final_lib, profile_mode);
+        }
+        if rc != 0 {
+            eprintln("error[E0502]: C compiler failed while building native library");
+            return rc;
+        }
+        let hdr_file = path_join(lib_parent, str_concat(path_stem(final_lib), ".h"));
+        if str_len(lib_parent) == 0 || str_eq(lib_parent, ".") {
+            hdr_file = str_concat(path_stem(final_lib), ".h");
+        }
+        file_write(hdr_file, emit_c_header(p, stem));
+        println(str_concat("[cadlc-native] Built library ", str_concat(final_lib, str_concat(" + header ", hdr_file))));
+        return 0;
     }
 
     let cache_dir = path_join(fs_temp_dir(), "cadl_v14_cache");
@@ -387,7 +602,7 @@ fn cmd_test_native(target: str, no_cache: bool) -> i32 {
     let passed: i32 = 0;
     let failed: i32 = 0;
     for tf in test_files {
-        let rc = compile_and_execute_single(tf, "run", "", no_cache, false, false, manifest);
+        let rc = compile_and_execute_single(tf, "run", "", no_cache, false, false, 0, manifest);
         if rc == 0 {
             println(str_concat("  [PASS] ", tf));
             passed = passed + 1;
@@ -423,7 +638,7 @@ fn cmd_bench_native(input_file: str, runs: i32, no_cache: bool) -> i32 {
     if is_windows_host() {
         out_exe = str_concat(out_exe, ".exe");
     }
-    let brc = compile_and_execute_single(target, "build", out_exe, no_cache, false, false, manifest);
+    let brc = compile_and_execute_single(target, "build", out_exe, no_cache, false, false, 0, manifest);
     if brc != 0 { return brc; }
 
     let run_args = vec<str>();
@@ -459,7 +674,7 @@ fn cmd_bench_native(input_file: str, runs: i32, no_cache: bool) -> i32 {
 }
 
 fn print_usage() {
-    println("CADL v15.0.0 (v15A) Self-Hosted Compiler (cadlc_native)");
+    println("CADL v16.0.0 Self-Hosted Compiler (cadlc_native)");
     println("Usage:");
     println("  cadlc init [name]                     Initialize a CADL project with cadl.toml");
     println("  cadlc new <name>                      Create a new CADL project directory");
@@ -470,7 +685,10 @@ fn print_usage() {
     println("  cadlc fmt [--check] [files...]        Format CADL source files");
     println("  cadlc add <pkg> --path <dir>          Add a local package dependency to cadl.toml");
     println("  cadlc emit-c <file.cadl> [-o <out.c>]");
+    println("  cadlc build --dll|--static <file.cadl> [-o <out>]");
+    println("  cadlc build --unreal <file.cadl> [--out <PluginDir>]");
     println("  cadlc emit-glsl <file.cadl> [--es300]");
+    println("  cadlc emit-hlsl <file.cadl> [--usf]");
     println("  cadlc version");
 }
 
@@ -483,7 +701,7 @@ fn main() -> i32 {
 
     let cmd = cli_args[1];
     if str_eq(cmd, "version") || str_eq(cmd, "--version") {
-        println("cadlc v15.0.0 (self-hosted native CADL compiler)");
+        println("cadlc v16.0.0 (self-hosted native CADL compiler)");
         return 0;
     }
 
@@ -512,25 +730,40 @@ fn main() -> i32 {
 
     if str_eq(cmd, "add") {
         if cli_args.len < 3 {
-            eprintln("error: Usage: cadlc add <pkg_name> --path <dir>");
+            eprintln("error: Usage: cadlc add <pkg_name> [--path <dir> | --git <url> [--tag <tag>] [--subdir <dir>] | --index <file>]");
             return 1;
         }
         let pkg_name = cli_args[2];
         let dep_path = "";
+        let git_url = "";
+        let git_tag = "";
+        let git_sub = "";
+        let idx_path = "";
         let i: i32 = 3;
         while i < cli_args.len {
             if str_eq(cli_args[i], "--path") && i + 1 < cli_args.len {
                 dep_path = cli_args[i + 1];
                 i = i + 2;
+            } else if str_eq(cli_args[i], "--git") && i + 1 < cli_args.len {
+                git_url = cli_args[i + 1];
+                i = i + 2;
+            } else if str_eq(cli_args[i], "--tag") && i + 1 < cli_args.len {
+                git_tag = cli_args[i + 1];
+                i = i + 2;
+            } else if str_eq(cli_args[i], "--subdir") && i + 1 < cli_args.len {
+                git_sub = cli_args[i + 1];
+                i = i + 2;
+            } else if str_eq(cli_args[i], "--index") && i + 1 < cli_args.len {
+                idx_path = cli_args[i + 1];
+                i = i + 2;
             } else {
                 i = i + 1;
             }
         }
-        if str_len(dep_path) == 0 {
-            eprintln("error: Specify --path <dir> for local package dependency");
-            return 1;
+        if str_len(dep_path) > 0 {
+            return cmd_add_native(pkg_name, dep_path);
         }
-        return cmd_add_native(pkg_name, dep_path);
+        return cmd_add_git_native(pkg_name, git_url, git_tag, git_sub, idx_path);
     }
 
     if str_eq(cmd, "test") {
@@ -590,6 +823,51 @@ fn main() -> i32 {
         return 0;
     }
 
+    if str_eq(cmd, "emit-hlsl") {
+        let target = "";
+        let usf_mode = 0;
+        let idx = 2;
+        while idx < arg_count() {
+            let a = arg_get(idx);
+            if str_eq(a, "--usf") || str_eq(a, "--unreal") {
+                usf_mode = 1;
+            } else if !str_starts_with(a, "-") && str_len(target) == 0 {
+                target = a;
+            }
+            idx = idx + 1;
+        }
+        if str_len(target) == 0 {
+            eprintln("error: Usage: cadlc emit-hlsl <file.cadl> [--usf]");
+            return 1;
+        }
+        let mdir = find_manifest_dir(path_dirname(path_abs(target)));
+        let manifest = manifest_empty();
+        if str_len(mdir) > 0 { manifest = parse_cadl_toml(mdir); }
+        let p = program_new();
+        let loaded = map<str, i32>();
+        load_module_recursive(p, target, loaded, manifest);
+        if p.errors[0] > 0 { return 1; }
+        typecheck_program(p);
+        if p.errors[0] > 0 { return 1; }
+        if p.shaders.len == 0 {
+            println("// No shader declarations found.");
+            return 0;
+        }
+        for i in 0..p.shaders.len {
+            let sd = p.shaders[i];
+            if usf_mode == 1 {
+                println(str_concat("// === Unreal .usf Shader ", str_concat(sd.name, " ===")));
+                println(hlsl_generate_shader_usf(p, i));
+            } else {
+                println(str_concat("// === Shader ", str_concat(sd.name, " [HLSL SM5/6] — VERTEX ===")));
+                println(hlsl_generate_stage(p, sd.vert_fn, 1, 0));
+                println(str_concat("// === Shader ", str_concat(sd.name, " [HLSL SM5/6] — FRAGMENT ===")));
+                println(hlsl_generate_stage(p, sd.frag_fn, 2, 0));
+            }
+        }
+        return 0;
+    }
+
     if str_eq(cmd, "bench") {
         let target = "";
         let runs: i32 = 5;
@@ -612,7 +890,7 @@ fn main() -> i32 {
         return cmd_bench_native(target, runs, no_cache);
     }
 
-    if !str_eq(cmd, "build") && !str_eq(cmd, "run") && !str_eq(cmd, "check") && !str_eq(cmd, "emit-c") {
+    if !str_eq(cmd, "build") && !str_eq(cmd, "run") && !str_eq(cmd, "check") && !str_eq(cmd, "emit-c") && !str_eq(cmd, "emit-header") {
         eprintln(str_concat("error: Unknown command '", str_concat(cmd, "'")));
         print_usage();
         return 1;
@@ -623,10 +901,11 @@ fn main() -> i32 {
     let no_cache = false;
     let web_mode = false;
     let profile_mode = false;
+    let lib_mode = 0;
     let i: i32 = 2;
     while i < cli_args.len {
         let a = cli_args[i];
-        if str_eq(a, "-o") && i + 1 < cli_args.len {
+        if (str_eq(a, "-o") || str_eq(a, "--out")) && i + 1 < cli_args.len {
             out_path = cli_args[i + 1];
             i = i + 2;
         } else if str_eq(a, "--no-cache") {
@@ -638,6 +917,15 @@ fn main() -> i32 {
         } else if str_eq(a, "--profile") {
             profile_mode = true;
             no_cache = true;
+            i = i + 1;
+        } else if str_eq(a, "--dll") || str_eq(a, "--shared") {
+            lib_mode = 1;
+            i = i + 1;
+        } else if str_eq(a, "--static") {
+            lib_mode = 2;
+            i = i + 1;
+        } else if str_eq(a, "--unreal") {
+            lib_mode = 3;
             i = i + 1;
         } else if !str_starts_with(a, "-") && str_len(input_file) == 0 {
             input_file = a;
@@ -674,5 +962,5 @@ fn main() -> i32 {
         }
     }
 
-    return compile_and_execute_single(input_file, cmd, out_path, no_cache, web_mode, profile_mode, manifest);
+    return compile_and_execute_single(input_file, cmd, out_path, no_cache, web_mode, profile_mode, lib_mode, manifest);
 }

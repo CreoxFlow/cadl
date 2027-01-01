@@ -54,6 +54,22 @@ fn is_persist_field_type(t: str) -> bool {
            str_eq(t, "quat") || str_eq(t, "mat4");
 }
 
+fn is_c_abi_safe_type(p: Program, t: str) -> bool {
+    if str_eq(t, "void") || str_eq(t, "bool") || str_eq(t, "i32") || str_eq(t, "i64") || str_eq(t, "f32") || str_eq(t, "f64") || str_eq(t, "str") || str_eq(t, "ptr") {
+        return true;
+    }
+    if str_eq(t, "vec2") || str_eq(t, "vec3") || str_eq(t, "vec4") || str_eq(t, "quat") || str_eq(t, "mat4") {
+        return true;
+    }
+    if p.struct_map.has(t) {
+        let sd = p.structs[p.struct_map.get(t)];
+        if sd.is_export == 1 || sd.is_repr_c == 1 || sd.is_persist == 1 {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn is_persist_struct(p: Program, t: str) -> bool {
     if !p.struct_map.has(t) { return false; }
     let sidx = p.struct_map.get(t);
@@ -367,7 +383,7 @@ fn builtin_ret_type(name: str) -> str {
 
     if str_eq(name, "file_exists") || str_eq(name, "file_write") || str_eq(name, "file_delete") || str_eq(name, "file_copy") || str_eq(name, "file_rename") { return "bool"; }
     if str_eq(name, "dir_create") || str_eq(name, "dir_create_all") || str_eq(name, "dir_delete") || str_eq(name, "fs_is_file") || str_eq(name, "fs_is_dir") { return "bool"; }
-    if str_eq(name, "file_read") || str_eq(name, "fs_temp_dir") || str_eq(name, "cwd") { return "str"; }
+    if str_eq(name, "file_read") || str_eq(name, "fs_temp_dir") || str_eq(name, "cwd") || str_eq(name, "sha256_hex") { return "str"; }
     if str_eq(name, "dir_list") { return "vec<str>"; }
     if str_eq(name, "file_size") || str_eq(name, "file_mtime") { return "i64"; }
     if str_eq(name, "path_join") || str_eq(name, "path_dirname") || str_eq(name, "path_basename") || str_eq(name, "path_ext") || str_eq(name, "path_stem") || str_eq(name, "path_normalize") || str_eq(name, "path_abs") { return "str"; }
@@ -1153,6 +1169,9 @@ fn typecheck_program(p: Program) {
             if sd.is_persist == 1 && !is_persist_field_type(fd.type_name) {
                 prog_error(p, "E0410", str_concat("@persist struct '", str_concat(sd.name, str_concat("' field '", str_concat(fd.name, str_concat("' has unsupported type '", str_concat(fd.type_name, "'")))))), sd.file, sd.line, sd.col, "@persist supports i32, i64, f32, f64, bool, str, vec2, vec3, vec4, quat, mat4");
             }
+            if (sd.is_export == 1 || sd.is_repr_c == 1) && !is_c_abi_safe_type(p, fd.type_name) {
+                prog_error(p, "E0420", str_concat("C ABI struct '", str_concat(sd.name, str_concat("' field '", str_concat(fd.name, str_concat("' has non-C-ABI-safe type '", str_concat(fd.type_name, "'")))))), sd.file, sd.line, sd.col, "use C-compatible primitives, math types, ptr, str, or @repr(C)/@export structs");
+            }
         }
     }
 
@@ -1164,6 +1183,25 @@ fn typecheck_program(p: Program) {
         let actual = tc_expr(p, cd.expr_id, empty_n, empty_t, empty_sub, cd.type_name, cd.type_name);
         if !types_compatible(cd.type_name, actual) {
             prog_error(p, "E0301", str_concat("Const '", str_concat(cd.name, str_concat("' expects ", str_concat(cd.type_name, str_concat(", got ", actual))))), cd.file, cd.line, cd.col, "");
+        }
+    }
+
+    // Validate @export C ABI function boundaries (v16A — E0420)
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        if fd.is_export == 1 {
+            if fd.tparam_count > 0 {
+                prog_error(p, "E0420", str_concat("@export function '", str_concat(fd.name, "' cannot be generic")), fd.file, fd.line, fd.col, "export a concrete non-generic wrapper function");
+            }
+            if !is_c_abi_safe_type(p, fd.ret_type) {
+                prog_error(p, "E0420", str_concat("@export function '", str_concat(fd.name, str_concat("' has non-C-ABI-safe return type '", str_concat(fd.ret_type, "'")))), fd.file, fd.line, fd.col, "use i32, i64, f32, f64, bool, void, str, ptr, math types, or @repr(C)/@export structs");
+            }
+            for j in 0..fd.param_count {
+                let pm = p.fn_params[fd.param_start + j];
+                if !is_c_abi_safe_type(p, pm.type_name) {
+                    prog_error(p, "E0420", str_concat("@export function '", str_concat(fd.name, str_concat("' parameter '", str_concat(pm.name, str_concat("' has non-C-ABI-safe type '", str_concat(pm.type_name, "'")))))), fd.file, fd.line, fd.col, "use i32, i64, f32, f64, bool, str, ptr, math types, or @repr(C)/@export structs");
+                }
+            }
         }
     }
 
@@ -1243,7 +1281,11 @@ fn typecheck_program(p: Program) {
         tc_typecheck_fn_body(p, i, empty_sub);
     }
 
-    if !p.fn_map.has("main") {
+    let has_any_export = false;
+    for ei in 0..p.fns.len {
+        if p.fns[ei].is_export == 1 { has_any_export = true; }
+    }
+    if !p.fn_map.has("main") && !has_any_export {
         prog_error(p, "E0312", "Program is missing an entry point 'fn main()'", "", 0, 0, "add 'fn main() -> i32 { return 0; }'");
     }
 }

@@ -32,8 +32,8 @@ def main():
         c_out = os.path.join(td, "v15a_check.c")
         run([EXE, "emit-c", TEST_FILE, "-o", c_out])
         c_src = open(c_out, "r", encoding="utf-8").read()
-        assert "float * restrict _soa_" in c_src, "Missing restrict-qualified SoA pointers in emitted C"
-        assert "#pragma GCC ivdep" in c_src, "Missing #pragma GCC ivdep hint in emitted C"
+        assert ("float * CADL_RESTRICT _soa_" in c_src or "float * restrict _soa_" in c_src), "Missing restrict-qualified SoA pointers in emitted C"
+        assert ("CADL_IVDEP" in c_src or "#pragma GCC ivdep" in c_src), "Missing #pragma GCC ivdep hint in emitted C"
         assert "cadl_aligned_alloc" in c_src, "Missing 32-byte aligned allocator in emitted C"
 
         # 3. Verify invalid swizzle triggers E0204 compile-time error

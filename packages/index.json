@@ -1,0 +1,41 @@
+{
+  "registry": "CreoxFlow/cadl-packages",
+  "version": "16.0.0",
+  "packages": {
+    "cadl-gfx": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-gfx",
+      "description": "OpenGL 3.3 Core 3D renderer with instancing, PBR, shadow mapping, and sky dome"
+    },
+    "cadl-assets": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-assets",
+      "description": "cgltf (glTF/GLB), stb_image, stb_truetype, and miniaudio 3D spatial audio"
+    },
+    "cadl-physics": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-physics",
+      "description": "Box2D v3-style 2D rigid bodies/sensors/raycasts plus JoltC-compatible 3D physics"
+    },
+    "cadl-net": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-net",
+      "description": "ENet-compatible reliable/unreliable UDP and GGPO rollback netcode helper"
+    },
+    "cadl-ui": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-ui",
+      "description": "Immediate-mode GPU flexbox UI for in-game HUDs and lightweight native desktop apps"
+    }
+  }
+}

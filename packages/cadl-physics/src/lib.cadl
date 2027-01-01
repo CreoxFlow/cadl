@@ -1,0 +1,67 @@
+// cadl-physics v1.0.0 — Official CADL 2D (Box2D v3) & 3D (JoltC-compatible) Physics Package
+
+import "c:../include/cadl_physics.h";
+
+extern fn cadl_phys2d_world_create(gx: f32, gy: f32) -> i32;
+extern fn cadl_phys2d_world_destroy(world_id: i32);
+extern fn cadl_phys2d_body_create(world_id: i32, is_dynamic: i32, is_sensor: i32, x: f32, y: f32, half_w: f32, half_h: f32, restitution: f32) -> i32;
+extern fn cadl_phys2d_body_set_vel(world_id: i32, body_id: i32, vx: f32, vy: f32);
+extern fn cadl_phys2d_body_apply_impulse(world_id: i32, body_id: i32, ix: f32, iy: f32);
+extern fn cadl_phys2d_body_x(world_id: i32, body_id: i32) -> f32;
+extern fn cadl_phys2d_body_y(world_id: i32, body_id: i32) -> f32;
+extern fn cadl_phys2d_body_vy(world_id: i32, body_id: i32) -> f32;
+extern fn cadl_phys2d_world_step(world_id: i32, dt: f32, substeps: i32) -> i32;
+extern fn cadl_phys2d_sensor_overlaps(world_id: i32, sensor_body_id: i32) -> i32;
+extern fn cadl_phys2d_raycast(world_id: i32, ox: f32, oy: f32, dx: f32, dy: f32, max_dist: f32) -> i32;
+extern fn cadl_phys2d_raycast_hit_dist(world_id: i32) -> f32;
+
+extern fn cadl_phys3d_world_create(gx: f32, gy: f32, gz: f32) -> i32;
+extern fn cadl_phys3d_world_destroy(world_id: i32);
+extern fn cadl_phys3d_body_create_box(world_id: i32, is_dynamic: i32, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, restitution: f32) -> i32;
+extern fn cadl_phys3d_body_x(world_id: i32, body_id: i32) -> f32;
+extern fn cadl_phys3d_body_y(world_id: i32, body_id: i32) -> f32;
+extern fn cadl_phys3d_body_z(world_id: i32, body_id: i32) -> f32;
+extern fn cadl_phys3d_world_step(world_id: i32, dt: f32, substeps: i32);
+extern fn cadl_phys3d_raycast(world_id: i32, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32) -> i32;
+extern fn cadl_phys3d_raycast_hit_dist(world_id: i32) -> f32;
+
+// 2D Physics API (Box2D v3 style)
+pub fn phys2d_world_create(gravity: vec2) -> i32 { return cadl_phys2d_world_create(gravity.x, gravity.y); }
+pub fn phys2d_world_destroy(w: i32) { cadl_phys2d_world_destroy(w); }
+pub fn phys2d_body_dynamic(w: i32, pos: vec2, half_ext: vec2, restitution: f32) -> i32 {
+    return cadl_phys2d_body_create(w, 1, 0, pos.x, pos.y, half_ext.x, half_ext.y, restitution);
+}
+pub fn phys2d_body_static(w: i32, pos: vec2, half_ext: vec2, restitution: f32) -> i32 {
+    return cadl_phys2d_body_create(w, 0, 0, pos.x, pos.y, half_ext.x, half_ext.y, restitution);
+}
+pub fn phys2d_sensor_create(w: i32, pos: vec2, half_ext: vec2) -> i32 {
+    return cadl_phys2d_body_create(w, 0, 1, pos.x, pos.y, half_ext.x, half_ext.y, 0.0);
+}
+pub fn phys2d_set_vel(w: i32, b: i32, v: vec2) { cadl_phys2d_body_set_vel(w, b, v.x, v.y); }
+pub fn phys2d_apply_impulse(w: i32, b: i32, imp: vec2) { cadl_phys2d_body_apply_impulse(w, b, imp.x, imp.y); }
+pub fn phys2d_body_pos(w: i32, b: i32) -> vec2 { return vec2(cadl_phys2d_body_x(w, b), cadl_phys2d_body_y(w, b)); }
+pub fn phys2d_body_vy(w: i32, b: i32) -> f32 { return cadl_phys2d_body_vy(w, b); }
+pub fn phys2d_step(w: i32, dt: f32, substeps: i32) -> i32 { return cadl_phys2d_world_step(w, dt, substeps); }
+pub fn phys2d_sensor_overlaps(w: i32, s: i32) -> i32 { return cadl_phys2d_sensor_overlaps(w, s); }
+pub fn phys2d_raycast(w: i32, origin: vec2, dir: vec2, max_dist: f32) -> i32 {
+    return cadl_phys2d_raycast(w, origin.x, origin.y, dir.x, dir.y, max_dist);
+}
+pub fn phys2d_raycast_dist(w: i32) -> f32 { return cadl_phys2d_raycast_hit_dist(w); }
+
+// 3D Physics API (cadl-physics3d / JoltC-compatible)
+pub fn phys3d_world_create(gravity: vec3) -> i32 { return cadl_phys3d_world_create(gravity.x, gravity.y, gravity.z); }
+pub fn phys3d_world_destroy(w: i32) { cadl_phys3d_world_destroy(w); }
+pub fn phys3d_box_dynamic(w: i32, pos: vec3, half_ext: vec3, restitution: f32) -> i32 {
+    return cadl_phys3d_body_create_box(w, 1, pos.x, pos.y, pos.z, half_ext.x, half_ext.y, half_ext.z, restitution);
+}
+pub fn phys3d_box_static(w: i32, pos: vec3, half_ext: vec3, restitution: f32) -> i32 {
+    return cadl_phys3d_body_create_box(w, 0, pos.x, pos.y, pos.z, half_ext.x, half_ext.y, half_ext.z, restitution);
+}
+pub fn phys3d_body_pos(w: i32, b: i32) -> vec3 {
+    return vec3(cadl_phys3d_body_x(w, b), cadl_phys3d_body_y(w, b), cadl_phys3d_body_z(w, b));
+}
+pub fn phys3d_step(w: i32, dt: f32, substeps: i32) { cadl_phys3d_world_step(w, dt, substeps); }
+pub fn phys3d_raycast(w: i32, origin: vec3, dir: vec3, max_dist: f32) -> i32 {
+    return cadl_phys3d_raycast(w, origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, max_dist);
+}
+pub fn phys3d_raycast_dist(w: i32) -> f32 { return cadl_phys3d_raycast_hit_dist(w); }

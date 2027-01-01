@@ -1,0 +1,67 @@
+// cadl-assets v1.0.0 — Official CADL Asset Pipeline Package
+// Wraps cgltf (glTF/GLB meshes & skeletal rigs), stb_image (PNG/JPG/PPM),
+// stb_truetype (scalable UI fonts), and miniaudio (WAV + 3D spatial audio).
+
+import "c:../include/cadl_assets.h";
+
+extern fn cadl_assets_load_gltf(path: str) -> i32;
+extern fn cadl_assets_mesh_vertex_count(mesh_id: i32) -> i32;
+extern fn cadl_assets_mesh_index_count(mesh_id: i32) -> i32;
+extern fn cadl_assets_mesh_joint_count(mesh_id: i32) -> i32;
+extern fn cadl_assets_mesh_free(mesh_id: i32);
+
+extern fn cadl_assets_load_image(path: str) -> i32;
+extern fn cadl_assets_image_width(img_id: i32) -> i32;
+extern fn cadl_assets_image_height(img_id: i32) -> i32;
+extern fn cadl_assets_image_channels(img_id: i32) -> i32;
+extern fn cadl_assets_image_pixel_rgba(img_id: i32, x: i32, y: i32) -> i32;
+extern fn cadl_assets_image_free(img_id: i32);
+
+extern fn cadl_assets_load_font(path: str, pixel_height: f32) -> i32;
+extern fn cadl_assets_font_measure_width(font_id: i32, text: str) -> f32;
+extern fn cadl_assets_font_line_height(font_id: i32) -> f32;
+extern fn cadl_assets_font_atlas_size(font_id: i32) -> i32;
+extern fn cadl_assets_font_free(font_id: i32);
+
+extern fn cadl_assets_load_audio(path: str) -> i32;
+extern fn cadl_assets_audio_sample_rate(clip_id: i32) -> i32;
+extern fn cadl_assets_audio_channels(clip_id: i32) -> i32;
+extern fn cadl_assets_audio_frames(clip_id: i32) -> i32;
+extern fn cadl_assets_audio_set_listener(x: f32, y: f32, z: f32, fwd_x: f32, fwd_z: f32);
+extern fn cadl_assets_audio_play_3d(clip_id: i32, x: f32, y: f32, z: f32, volume: f32) -> i32;
+extern fn cadl_assets_audio_voice_gain(voice_id: i32) -> f32;
+extern fn cadl_assets_audio_voice_pan(voice_id: i32) -> f32;
+extern fn cadl_assets_audio_free(clip_id: i32);
+
+pub fn assets_load_gltf(path: str) -> i32 { return cadl_assets_load_gltf(path); }
+pub fn assets_mesh_vertices(id: i32) -> i32 { return cadl_assets_mesh_vertex_count(id); }
+pub fn assets_mesh_indices(id: i32) -> i32 { return cadl_assets_mesh_index_count(id); }
+pub fn assets_mesh_joints(id: i32) -> i32 { return cadl_assets_mesh_joint_count(id); }
+pub fn assets_mesh_free(id: i32) { cadl_assets_mesh_free(id); }
+
+pub fn assets_load_image(path: str) -> i32 { return cadl_assets_load_image(path); }
+pub fn assets_image_width(id: i32) -> i32 { return cadl_assets_image_width(id); }
+pub fn assets_image_height(id: i32) -> i32 { return cadl_assets_image_height(id); }
+pub fn assets_image_channels(id: i32) -> i32 { return cadl_assets_image_channels(id); }
+pub fn assets_image_pixel_rgba(id: i32, x: i32, y: i32) -> i32 { return cadl_assets_image_pixel_rgba(id, x, y); }
+pub fn assets_image_free(id: i32) { cadl_assets_image_free(id); }
+
+pub fn assets_load_font(path: str, pixel_height: f32) -> i32 { return cadl_assets_load_font(path, pixel_height); }
+pub fn assets_font_measure(id: i32, text: str) -> f32 { return cadl_assets_font_measure_width(id, text); }
+pub fn assets_font_line_height(id: i32) -> f32 { return cadl_assets_font_line_height(id); }
+pub fn assets_font_atlas_size(id: i32) -> i32 { return cadl_assets_font_atlas_size(id); }
+pub fn assets_font_free(id: i32) { cadl_assets_font_free(id); }
+
+pub fn assets_load_audio(path: str) -> i32 { return cadl_assets_load_audio(path); }
+pub fn assets_audio_rate(id: i32) -> i32 { return cadl_assets_audio_sample_rate(id); }
+pub fn assets_audio_channels(id: i32) -> i32 { return cadl_assets_audio_channels(id); }
+pub fn assets_audio_frames(id: i32) -> i32 { return cadl_assets_audio_frames(id); }
+pub fn assets_audio_listener(pos: vec3, fwd_x: f32, fwd_z: f32) {
+    cadl_assets_audio_set_listener(pos.x, pos.y, pos.z, fwd_x, fwd_z);
+}
+pub fn assets_audio_play_3d(id: i32, pos: vec3, volume: f32) -> i32 {
+    return cadl_assets_audio_play_3d(id, pos.x, pos.y, pos.z, volume);
+}
+pub fn assets_audio_voice_gain(vid: i32) -> f32 { return cadl_assets_audio_voice_gain(vid); }
+pub fn assets_audio_voice_pan(vid: i32) -> f32 { return cadl_assets_audio_voice_pan(vid); }
+pub fn assets_audio_free(id: i32) { cadl_assets_audio_free(id); }

@@ -1,0 +1,54 @@
+// cadl-net v1.0.0 — Official CADL Networking & GGPO Rollback Netcode Package
+
+import "c:../include/cadl_net.h";
+
+extern fn cadl_net_host_create(port: i32, max_peers: i32) -> i32;
+extern fn cadl_net_host_destroy(host_id: i32);
+extern fn cadl_net_connect_loopback(host_a: i32, host_b: i32) -> i32;
+extern fn cadl_net_send(host_id: i32, peer_id: i32, channel: i32, reliable: i32, frame: i32, payload: i32) -> i32;
+extern fn cadl_net_poll(host_id: i32) -> i32;
+extern fn cadl_net_recv_frame(host_id: i32) -> i32;
+extern fn cadl_net_recv_payload(host_id: i32) -> i32;
+extern fn cadl_net_recv_reliable(host_id: i32) -> i32;
+extern fn cadl_net_recv_seq(host_id: i32) -> i32;
+extern fn cadl_net_recv_pop(host_id: i32);
+
+extern fn cadl_rb_create(max_window: i32) -> i32;
+extern fn cadl_rb_destroy(rb_id: i32);
+extern fn cadl_rb_push_local(rb_id: i32, frame: i32, input_bits: i32);
+extern fn cadl_rb_predict_remote(rb_id: i32, frame: i32) -> i32;
+extern fn cadl_rb_receive_remote(rb_id: i32, frame: i32, input_bits: i32) -> i32;
+extern fn cadl_rb_needs_rollback(rb_id: i32) -> i32;
+extern fn cadl_rb_target_frame(rb_id: i32) -> i32;
+extern fn cadl_rb_rollback_count(rb_id: i32) -> i32;
+extern fn cadl_rb_clear_rollback(rb_id: i32);
+extern fn cadl_rb_get_local(rb_id: i32, frame: i32) -> i32;
+extern fn cadl_rb_get_remote(rb_id: i32, frame: i32) -> i32;
+
+pub fn net_host_create(port: i32, max_peers: i32) -> i32 { return cadl_net_host_create(port, max_peers); }
+pub fn net_host_destroy(h: i32) { cadl_net_host_destroy(h); }
+pub fn net_connect_loopback(a: i32, b: i32) -> i32 { return cadl_net_connect_loopback(a, b); }
+pub fn net_send_reliable(h: i32, peer: i32, frame: i32, payload: i32) -> i32 {
+    return cadl_net_send(h, peer, 0, 1, frame, payload);
+}
+pub fn net_send_unreliable(h: i32, peer: i32, frame: i32, payload: i32) -> i32 {
+    return cadl_net_send(h, peer, 1, 0, frame, payload);
+}
+pub fn net_poll(h: i32) -> i32 { return cadl_net_poll(h); }
+pub fn net_recv_frame(h: i32) -> i32 { return cadl_net_recv_frame(h); }
+pub fn net_recv_payload(h: i32) -> i32 { return cadl_net_recv_payload(h); }
+pub fn net_recv_reliable(h: i32) -> i32 { return cadl_net_recv_reliable(h); }
+pub fn net_recv_seq(h: i32) -> i32 { return cadl_net_recv_seq(h); }
+pub fn net_recv_pop(h: i32) { cadl_net_recv_pop(h); }
+
+pub fn rb_create(max_window: i32) -> i32 { return cadl_rb_create(max_window); }
+pub fn rb_destroy(rb: i32) { cadl_rb_destroy(rb); }
+pub fn rb_push_local(rb: i32, frame: i32, input_bits: i32) { cadl_rb_push_local(rb, frame, input_bits); }
+pub fn rb_predict_remote(rb: i32, frame: i32) -> i32 { return cadl_rb_predict_remote(rb, frame); }
+pub fn rb_receive_remote(rb: i32, frame: i32, input_bits: i32) -> i32 { return cadl_rb_receive_remote(rb, frame, input_bits); }
+pub fn rb_needs_rollback(rb: i32) -> bool { return cadl_rb_needs_rollback(rb) != 0; }
+pub fn rb_target_frame(rb: i32) -> i32 { return cadl_rb_target_frame(rb); }
+pub fn rb_rollback_count(rb: i32) -> i32 { return cadl_rb_rollback_count(rb); }
+pub fn rb_clear_rollback(rb: i32) { cadl_rb_clear_rollback(rb); }
+pub fn rb_local_input(rb: i32, frame: i32) -> i32 { return cadl_rb_get_local(rb, frame); }
+pub fn rb_remote_input(rb: i32, frame: i32) -> i32 { return cadl_rb_get_remote(rb, frame); }

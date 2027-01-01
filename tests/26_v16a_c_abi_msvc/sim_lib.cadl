@@ -1,0 +1,59 @@
+// CADL v16A Test Library: @export C ABI + @repr(C) + @persist + Auto-SIMD SoA
+// No fn main() needed — compiles cleanly via --dll and --static for C++/Unreal hosts.
+
+@repr(C)
+@persist
+struct SimState {
+    tick: i32,
+    pos: vec3,
+    energy: f32
+}
+
+soa struct SimAgent {
+    pos: vec3,
+    vel: vec3
+}
+
+@export
+fn sim_make_state(tick: i32, x: f32, y: f32, z: f32, energy: f32) -> SimState {
+    return SimState {
+        tick: tick,
+        pos: vec3(x, y, z),
+        energy: energy
+    };
+}
+
+@export
+fn sim_advance(st: SimState, dt: f32) -> SimState {
+    let next_pos = st.pos + vec3(2.0 * dt, 0.5 * dt, -1.0 * dt);
+    return SimState {
+        tick: st.tick + 1,
+        pos: next_pos,
+        energy: st.energy - dt * 0.25
+    };
+}
+
+@export
+fn sim_vec_dot(a: vec3, b: vec3) -> f32 {
+    return dot(a, b);
+}
+
+@export
+fn sim_soa_checksum(count: i32, dt: f32) -> f32 {
+    let pool = soa_pool<SimAgent>(count);
+    for i in 0..count {
+        let fi = i as f32;
+        pool.push(SimAgent {
+            pos: vec3(fi * 0.1, 1.0, 0.0),
+            vel: vec3(1.0, -0.5, 0.25)
+        });
+    }
+    for a in pool {
+        a.pos = a.pos + a.vel * dt;
+    }
+    let mut sum: f32 = 0.0;
+    for a in pool {
+        sum = sum + a.pos.x + a.pos.y + a.pos.z;
+    }
+    return sum;
+}

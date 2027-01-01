@@ -1,0 +1,5 @@
+[package]
+name = "cadl-net"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "CADL v16C core networking: ENet-compatible reliable/unreliable UDP bindings and GGPO-style rollback netcode helper paired with @persist"

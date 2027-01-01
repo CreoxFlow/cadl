@@ -1,0 +1,67 @@
+// CADL v16B Unreal Engine 5 Bridge Test Module
+// Combines @persist + @export C ABI, vec3 Blueprint math, and unified @vertex/@fragment HLSL/.usf shaders.
+
+@persist
+@export
+@repr(C)
+struct SwarmState {
+    frame: i32,
+    wind: f32,
+    energy: f32
+}
+
+@export
+fn swarm_tick_energy(energy: f32, wind: f32, dt: f32) -> f32 {
+    return energy + wind * dt * 2.0;
+}
+
+@export
+fn swarm_wind_impulse(pos: vec3, wind: f32) -> vec3 {
+    return vec3(pos.x + wind, pos.y, pos.z + wind * 0.5);
+}
+
+@export
+fn swarm_banner() -> str {
+    return "CADL_UE5_V16B_READY";
+}
+
+struct GlowVertIn {
+    pos: vec3,
+    normal: vec3,
+    uv: vec2
+}
+
+struct GlowUniforms {
+    mvp: mat4,
+    tint: vec4,
+    time: f32
+}
+
+struct GlowVertOut {
+    clip_pos: vec4,
+    uv: vec2,
+    normal: vec3
+}
+
+@vertex
+fn glow_vs(v: GlowVertIn, u: GlowUniforms) -> GlowVertOut {
+    let p4 = vec4(v.pos.x, v.pos.y, v.pos.z, 1.0);
+    let clip = u.mvp * p4;
+    return GlowVertOut {
+        clip_pos: clip,
+        uv: v.uv,
+        normal: v.normal
+    };
+}
+
+@fragment
+fn glow_fs(inp: GlowVertOut, u: GlowUniforms) -> vec4 {
+    let base = vec4(inp.uv.x, inp.uv.y, 0.5, 1.0);
+    let c = lerp(base, u.tint, 0.35);
+    return c;
+}
+
+shader SwarmGlow {
+    vertex: glow_vs,
+    fragment: glow_fs
+}

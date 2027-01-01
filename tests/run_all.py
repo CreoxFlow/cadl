@@ -199,6 +199,23 @@ def main():
     rc, out, dt = run_cmd([sys.executable, v14c_script, cadlc], cwd=v14c_dir)
     report("21_v14_project_pkg/run_v14c_project_tests.py [v14c-project]", rc == 0, dt, out)
 
+    # 5h. CADL v15A-v15D suites (first-class math/SoA, unified GLSL shaders, @persist rewind, Meadow v2)
+    for v15_folder, v15_script, v15_tag in [
+        ("22_v15_math_soa", "run_v15a_tests.py", "v15a-math-soa"),
+        ("23_v15_shaders", "run_v15b_tests.py", "v15b-shaders"),
+        ("24_v15_persist_debug", "run_v15c_tests.py", "v15c-persist"),
+        ("25_v15_meadow_v2", "run_v15d_tests.py", "v15d-meadow-v2"),
+        ("26_v16a_c_abi_msvc", "run_v16a_tests.py", "v16a-c-abi-msvc"),
+        ("27_v16b_unreal_bridge", "run_v16b_tests.py", "v16b-unreal-bridge"),
+        ("28_v16c_core_packages", "run_v16c_tests.py", "v16c-core-packages"),
+        ("29_v16d_registry_release", "run_v16d_tests.py", "v16d-registry-release"),
+    ]:
+        v15_dir = os.path.join(tests_root, v15_folder)
+        v15_path = os.path.join(v15_dir, v15_script)
+        if os.path.isfile(v15_path):
+            rc, out, dt = run_cmd([sys.executable, v15_path], cwd=v15_dir)
+            report(f"{v15_folder}/{v15_script} [{v15_tag}]", rc == 0, dt, out)
+
     # 6. LSP end-to-end test suite
     lsp_script = os.path.join(tests_root, "07_phase5_lsp", "test_lsp_v89.py")
     rc, out, dt = run_cmd([sys.executable, lsp_script, cadlc])

@@ -155,6 +155,8 @@ struct StructDecl {
     tparam_count: i32,
     is_soa: i32,
     is_persist: i32,
+    is_export: i32,
+    is_repr_c: i32,
     file: str,
     line: i32,
     col: i32
@@ -200,6 +202,7 @@ struct FnDecl {
     body_id: i32,
     is_pub: i32,
     shader_stage: i32,
+    is_export: i32,
     file: str,
     line: i32,
     col: i32

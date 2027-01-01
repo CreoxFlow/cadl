@@ -77,6 +77,7 @@ BUILTIN_SIGS: Dict[str, Tuple[Optional[List[str]], str]] = {
     "str_to_i32":     (["str"], "i32"),
     "str_split":      (["str", "str"], "vec<str>"),
     "file_read":      (["str"], "str"),
+    "sha256_hex":     (["str"], "str"),
     "file_write":     (["str", "str"], "bool"),
     "file_append":    (["str", "str"], "bool"),
     "file_exists":    (["str"], "bool"),

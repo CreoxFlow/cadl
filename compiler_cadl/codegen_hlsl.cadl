@@ -1,0 +1,400 @@
+// CADL v16B Self-Hosted Compiler — HLSL & Unreal Engine 5 (.usf) Shader Backend
+// Emits HLSL SM 5.0/6.0 and Unreal Engine 5 .usf shaders from @vertex / @fragment CADL functions.
+
+fn hlsl_join(parts: vec<str>, sep: str) -> str {
+    let sb = sb_new();
+    for i in 0..parts.len {
+        if i > 0 && str_len(sep) > 0 {
+            sb_push(sb, sep);
+        }
+        sb_push(sb, parts[i]);
+    }
+    let res = sb_to_str(sb); sb_free(sb); return res;
+}
+
+fn hlsl_type(t: str) -> str {
+    if str_eq(t, "f32") || str_eq(t, "f64") { return "float"; }
+    if str_eq(t, "i32") || str_eq(t, "i64") { return "int"; }
+    if str_eq(t, "bool") { return "bool"; }
+    if str_eq(t, "vec2") { return "float2"; }
+    if str_eq(t, "vec3") { return "float3"; }
+    if str_eq(t, "vec4") { return "float4"; }
+    if str_eq(t, "mat4") { return "float4x4"; }
+    return t;
+}
+
+fn hlsl_indent(depth: i32) -> str {
+    let s = "";
+    for i in 0..depth {
+        s = str_concat(s, "    ");
+    }
+    return s;
+}
+
+fn hlsl_emit_expr(p: Program, id: i32, in_param: str, in_pfx: str, u_param: str) -> str {
+    let n = p.nodes[id];
+    if n.kind == NodeKind::ND_INT_LIT {
+        return n.text;
+    }
+    if n.kind == NodeKind::ND_FLOAT_LIT {
+        return n.text;
+    }
+    if n.kind == NodeKind::ND_BOOL_LIT {
+        return n.text;
+    }
+    if n.kind == NodeKind::ND_IDENT {
+        return n.name;
+    }
+    if n.kind == NodeKind::ND_UNARY {
+        return str_concat("(", str_concat(n.op, str_concat(hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param), ")")));
+    }
+    if n.kind == NodeKind::ND_CAST {
+        let ht = hlsl_type(n.type_name);
+        return str_concat("(", str_concat(ht, str_concat(")(", str_concat(hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param), ")"))));
+    }
+    if n.kind == NodeKind::ND_BINOP {
+        let ls = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        let rs = hlsl_emit_expr(p, n.right, in_param, in_pfx, u_param);
+        if str_eq(n.op, "*") {
+            let lt = p.node_types[n.left];
+            let rt = p.node_types[n.right];
+            if str_eq(lt, "mat4") || str_eq(rt, "mat4") {
+                return str_concat("mul(", str_concat(ls, str_concat(", ", str_concat(rs, ")"))));
+            }
+        }
+        return str_concat("(", str_concat(ls, str_concat(" ", str_concat(n.op, str_concat(" ", str_concat(rs, ")"))))));
+    }
+    if n.kind == NodeKind::ND_FIELD {
+        let obj = p.nodes[n.left];
+        if obj.kind == NodeKind::ND_IDENT {
+            if str_len(in_param) > 0 && str_eq(obj.name, in_param) {
+                return str_concat(in_pfx, n.name);
+            }
+            if str_len(u_param) > 0 && str_eq(obj.name, u_param) {
+                return str_concat("u_", n.name);
+            }
+        }
+        let os = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        return str_concat(os, str_concat(".", n.name));
+    }
+    if n.kind == NodeKind::ND_CALL {
+        let cname = n.name;
+        if str_eq(cname, "mix") { cname = "lerp"; }
+        else if str_eq(cname, "fract") { cname = "frac"; }
+        else if str_eq(cname, "fabs") { cname = "abs"; }
+        else if str_eq(cname, "fmin") { cname = "min"; }
+        else if str_eq(cname, "fmax") { cname = "max"; }
+        else if str_eq(cname, "vec2") || str_eq(cname, "vec2_splat") { cname = "float2"; }
+        else if str_eq(cname, "vec3") || str_eq(cname, "vec3_splat") { cname = "float3"; }
+        else if str_eq(cname, "vec4") || str_eq(cname, "vec4_splat") { cname = "float4"; }
+        else if str_eq(cname, "mat4") { cname = "float4x4"; }
+        let args = vec<str>();
+        for i in 0..n.child_count {
+            let aid = p.child_ids[n.child_start + i];
+            args.push(hlsl_emit_expr(p, aid, in_param, in_pfx, u_param));
+        }
+        return str_concat(cname, str_concat("(", str_concat(hlsl_join(args, ", "), ")")));
+    }
+    return "0.0";
+}
+
+fn hlsl_emit_stmt(p: Program, id: i32, depth: i32, stage: i32, in_param: str, in_pfx: str, u_param: str, out: vec<str>) {
+    let n = p.nodes[id];
+    let ind = hlsl_indent(depth);
+
+    if n.kind == NodeKind::ND_BLOCK {
+        for i in 0..n.child_count {
+            let sid = p.child_ids[n.child_start + i];
+            hlsl_emit_stmt(p, sid, depth, stage, in_param, in_pfx, u_param, out);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_LET {
+        let vt = p.node_types[id];
+        if str_len(vt) == 0 || str_eq(vt, "any") { vt = n.type_name; }
+        let ht = hlsl_type(vt);
+        let init_s = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat(ht, str_concat(" ", str_concat(n.name, str_concat(" = ", str_concat(init_s, ";\n")))))));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_ASSIGN {
+        let lhs = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        let rhs = hlsl_emit_expr(p, n.right, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat(lhs, str_concat(" ", str_concat(n.op, str_concat(" ", str_concat(rhs, ";\n")))))));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_IF {
+        let cs = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat("if (", str_concat(cs, ") {\n"))));
+        hlsl_emit_stmt(p, n.right, depth + 1, stage, in_param, in_pfx, u_param, out);
+        if n.extra >= 0 {
+            out.push(str_concat(ind, "} else {\n"));
+            hlsl_emit_stmt(p, n.extra, depth + 1, stage, in_param, in_pfx, u_param, out);
+        }
+        out.push(str_concat(ind, "}\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_WHILE {
+        let cs = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat("while (", str_concat(cs, ") {\n"))));
+        hlsl_emit_stmt(p, n.right, depth + 1, stage, in_param, in_pfx, u_param, out);
+        out.push(str_concat(ind, "}\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_RANGE {
+        let st_s = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        let en_s = hlsl_emit_expr(p, n.right, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat("for (int ", str_concat(n.name, str_concat(" = ", str_concat(st_s, str_concat("; ", str_concat(n.name, str_concat(" < ", str_concat(en_s, str_concat("; ", str_concat(n.name, "++) {\n"))))))))))));
+        hlsl_emit_stmt(p, n.extra, depth + 1, stage, in_param, in_pfx, u_param, out);
+        out.push(str_concat(ind, "}\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_BREAK {
+        out.push(str_concat(ind, "break;\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_CONTINUE {
+        out.push(str_concat(ind, "continue;\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_RETURN {
+        if n.left >= 0 {
+            if stage == 1 {
+                let rnode = p.nodes[n.left];
+                if rnode.kind == NodeKind::ND_STRUCT_LIT {
+                    out.push(str_concat(ind, "VSOutput Out = (VSOutput)0;\n"));
+                    for i in 0..rnode.child_count {
+                        let fname = p.lit_field_names[rnode.child_start + i];
+                        let fval = p.lit_field_vals[rnode.child_start + i];
+                        let vs = hlsl_emit_expr(p, fval, in_param, in_pfx, u_param);
+                        out.push(str_concat(ind, str_concat("Out.", str_concat(fname, str_concat(" = ", str_concat(vs, ";\n"))))));
+                    }
+                    out.push(str_concat(ind, "return Out;\n"));
+                } else {
+                    let vs = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+                    out.push(str_concat(ind, str_concat("return ", str_concat(vs, ";\n"))));
+                }
+            } else {
+                let vs = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+                out.push(str_concat(ind, str_concat("return ", str_concat(vs, ";\n"))));
+            }
+        } else {
+            out.push(str_concat(ind, "return;\n"));
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_EXPR_STMT {
+        let es = hlsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat(es, ";\n")));
+        return;
+    }
+}
+
+fn hlsl_vertex_semantic(fname: str, idx: i32) -> str {
+    if str_eq(fname, "pos") || str_eq(fname, "position") { return "POSITION"; }
+    if str_eq(fname, "normal") || str_eq(fname, "nrm") { return "NORMAL"; }
+    if str_eq(fname, "uv") || str_eq(fname, "texcoord") { return "TEXCOORD0"; }
+    if str_eq(fname, "color") || str_eq(fname, "col") { return "COLOR0"; }
+    return str_concat("ATTRIBUTE", to_str(idx));
+}
+
+fn hlsl_generate_stage(p: Program, fn_name: str, stage: i32, usf_mode: i32) -> str {
+    let out = vec<str>();
+    if usf_mode == 1 {
+        out.push("// Auto-generated by CADL v16B HLSL / Unreal .usf Backend\n");
+        out.push("#include \"/Engine/Public/Platform.ush\"\n\n");
+    } else {
+        out.push("// Auto-generated by CADL v16B HLSL Shader Backend\n\n");
+    }
+
+    let fidx = p.fn_map.get(fn_name);
+    let fd = p.fns[fidx];
+    let in_param = "";
+    let in_type = "";
+    let u_param = "";
+    let u_type = "";
+    if fd.param_count >= 1 {
+        in_param = p.fn_params[fd.param_start].name;
+        in_type = p.fn_params[fd.param_start].type_name;
+    }
+    if fd.param_count >= 2 {
+        u_param = p.fn_params[fd.param_start + 1].name;
+        u_type = p.fn_params[fd.param_start + 1].type_name;
+    }
+
+    // Uniforms cbuffer
+    if str_len(u_type) > 0 && p.struct_map.has(u_type) {
+        let uidx = p.struct_map.get(u_type);
+        let usd = p.structs[uidx];
+        out.push("cbuffer CadlUniforms : register(b0)\n{\n");
+        for j in 0..usd.field_count {
+            let f = p.struct_fields[usd.field_start + j];
+            out.push(str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" u_", str_concat(f.name, ";\n")))));
+        }
+        out.push("};\n\n");
+    }
+
+    if stage == 1 {
+        // VSInput
+        out.push("struct VSInput\n{\n");
+        if p.struct_map.has(in_type) {
+            let sidx = p.struct_map.get(in_type);
+            let sd = p.structs[sidx];
+            for j in 0..sd.field_count {
+                let f = p.struct_fields[sd.field_start + j];
+                let sem = hlsl_vertex_semantic(f.name, j);
+                out.push(str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" ", str_concat(f.name, str_concat(" : ", str_concat(sem, ";\n")))))));
+            }
+        }
+        out.push("};\n\n");
+
+        // VSOutput
+        out.push("struct VSOutput\n{\n");
+        if p.struct_map.has(fd.ret_type) {
+            let oidx = p.struct_map.get(fd.ret_type);
+            let osd = p.structs[oidx];
+            let tc_idx: i32 = 0;
+            for j in 0..osd.field_count {
+                let f = p.struct_fields[osd.field_start + j];
+                if str_eq(f.name, "clip_pos") {
+                    out.push(str_concat("    ", str_concat(hlsl_type(f.type_name), " clip_pos : SV_POSITION;\n")));
+                } else {
+                    out.push(str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" ", str_concat(f.name, str_concat(" : TEXCOORD", str_concat(to_str(tc_idx), ";\n")))))));
+                    tc_idx = tc_idx + 1;
+                }
+            }
+        }
+        out.push("};\n\n");
+
+        out.push("VSOutput VSMain(VSInput Input)\n{\n");
+        hlsl_emit_stmt(p, fd.body_id, 1, 1, in_param, "Input.", u_param, out);
+        out.push("}\n");
+    } else {
+        // PSInput
+        out.push("struct PSInput\n{\n");
+        if p.struct_map.has(in_type) {
+            let iidx = p.struct_map.get(in_type);
+            let isd = p.structs[iidx];
+            let tc_idx: i32 = 0;
+            for j in 0..isd.field_count {
+                let f = p.struct_fields[isd.field_start + j];
+                if str_eq(f.name, "clip_pos") {
+                    out.push(str_concat("    ", str_concat(hlsl_type(f.type_name), " clip_pos : SV_POSITION;\n")));
+                } else {
+                    out.push(str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" ", str_concat(f.name, str_concat(" : TEXCOORD", str_concat(to_str(tc_idx), ";\n")))))));
+                    tc_idx = tc_idx + 1;
+                }
+            }
+        }
+        out.push("};\n\n");
+
+        out.push("float4 PSMain(PSInput Input) : SV_Target\n{\n");
+        hlsl_emit_stmt(p, fd.body_id, 1, 2, in_param, "Input.", u_param, out);
+        out.push("}\n");
+    }
+
+    return hlsl_join(out, "");
+}
+
+fn hlsl_generate_shader_usf(p: Program, shader_idx: i32) -> str {
+    let sd = p.shaders[shader_idx];
+    let sb = sb_new();
+    sb_push(sb, "// Auto-generated Unreal Engine 5 Shader (.usf) by CADL v16B\n");
+    sb_push(sb, str_concat("// Shader: ", str_concat(sd.name, "\n")));
+    sb_push(sb, "#include \"/Engine/Public/Platform.ush\"\n\n");
+
+    let vfidx = p.fn_map.get(sd.vert_fn);
+    let vfd = p.fns[vfidx];
+    let ffidx = p.fn_map.get(sd.frag_fn);
+    let ffd = p.fns[ffidx];
+
+    let v_in_param = "";
+    let v_in_type = "";
+    let v_u_param = "";
+    let v_u_type = "";
+    if vfd.param_count >= 1 {
+        v_in_param = p.fn_params[vfd.param_start].name;
+        v_in_type = p.fn_params[vfd.param_start].type_name;
+    }
+    if vfd.param_count >= 2 {
+        v_u_param = p.fn_params[vfd.param_start + 1].name;
+        v_u_type = p.fn_params[vfd.param_start + 1].type_name;
+    }
+
+    let f_in_param = "";
+    let f_u_param = "";
+    if ffd.param_count >= 1 {
+        f_in_param = p.fn_params[ffd.param_start].name;
+    }
+    if ffd.param_count >= 2 {
+        f_u_param = p.fn_params[ffd.param_start + 1].name;
+        if str_len(v_u_type) == 0 {
+            v_u_type = p.fn_params[ffd.param_start + 1].type_name;
+        }
+    }
+
+    if str_len(v_u_type) > 0 && p.struct_map.has(v_u_type) {
+        let uidx = p.struct_map.get(v_u_type);
+        let usd = p.structs[uidx];
+        sb_push(sb, "cbuffer CadlUniforms : register(b0)\n{\n");
+        for j in 0..usd.field_count {
+            let f = p.struct_fields[usd.field_start + j];
+            sb_push(sb, str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" u_", str_concat(f.name, ";\n")))));
+        }
+        sb_push(sb, "};\n\n");
+    }
+
+    sb_push(sb, "struct VSInput\n{\n");
+    if p.struct_map.has(v_in_type) {
+        let sidx = p.struct_map.get(v_in_type);
+        let vst = p.structs[sidx];
+        for j in 0..vst.field_count {
+            let f = p.struct_fields[vst.field_start + j];
+            let sem = hlsl_vertex_semantic(f.name, j);
+            sb_push(sb, str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" ", str_concat(f.name, str_concat(" : ", str_concat(sem, ";\n")))))));
+        }
+    }
+    sb_push(sb, "};\n\n");
+
+    sb_push(sb, "struct VSOutput\n{\n");
+    if p.struct_map.has(vfd.ret_type) {
+        let oidx = p.struct_map.get(vfd.ret_type);
+        let osd = p.structs[oidx];
+        let tc_idx: i32 = 0;
+        for j in 0..osd.field_count {
+            let f = p.struct_fields[osd.field_start + j];
+            if str_eq(f.name, "clip_pos") {
+                sb_push(sb, str_concat("    ", str_concat(hlsl_type(f.type_name), " clip_pos : SV_POSITION;\n")));
+            } else {
+                sb_push(sb, str_concat("    ", str_concat(hlsl_type(f.type_name), str_concat(" ", str_concat(f.name, str_concat(" : TEXCOORD", str_concat(to_str(tc_idx), ";\n")))))));
+                tc_idx = tc_idx + 1;
+            }
+        }
+    }
+    sb_push(sb, "};\n\n");
+
+    let v_body = vec<str>();
+    hlsl_emit_stmt(p, vfd.body_id, 1, 1, v_in_param, "Input.", v_u_param, v_body);
+    sb_push(sb, "VSOutput VSMain(VSInput Input)\n{\n");
+    sb_push(sb, hlsl_join(v_body, ""));
+    sb_push(sb, "}\n\n");
+
+    let f_body = vec<str>();
+    hlsl_emit_stmt(p, ffd.body_id, 1, 2, f_in_param, "Input.", f_u_param, f_body);
+    sb_push(sb, "float4 PSMain(VSOutput Input) : SV_Target\n{\n");
+    sb_push(sb, hlsl_join(f_body, ""));
+    sb_push(sb, "}\n");
+
+    let res = sb_to_str(sb);
+    sb_free(sb);
+    return res;
+}

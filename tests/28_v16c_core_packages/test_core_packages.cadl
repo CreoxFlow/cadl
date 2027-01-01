@@ -1,0 +1,216 @@
+// CADL v16C Integration Test: All 4 Official C-Backed Core Packages
+// Tests cadl-assets, cadl-physics (2D + 3D), cadl-net (UDP + GGPO @persist rollback), and cadl-ui.
+
+import "../../packages/cadl-assets/src/lib.cadl";
+import "../../packages/cadl-physics/src/lib.cadl";
+import "../../packages/cadl-net/src/lib.cadl";
+import "../../packages/cadl-ui/src/lib.cadl";
+
+@persist
+struct MatchState {
+    frame: i32,
+    p1_x: i32,
+    p2_x: i32
+}
+
+fn step_match(s: MatchState, in1: i32, in2: i32) -> MatchState {
+    return MatchState {
+        frame: s.frame + 1,
+        p1_x: s.p1_x + in1 * 2,
+        p2_x: s.p2_x + in2 * 2
+    };
+}
+
+fn main() -> i32 {
+    let fixture_dir = env_get("CADL_V16C_FIXTURES");
+
+    // === 1. cadl-assets (cgltf, stb_image, stb_truetype, miniaudio) ===
+    let gltf_path = path_join(fixture_dir, "hero_rig.gltf");
+    let mesh = assets_load_gltf(gltf_path);
+    if mesh <= 0 { eprintln("FAIL: assets_load_gltf"); return 1; }
+    if assets_mesh_vertices(mesh) != 24 || assets_mesh_joints(mesh) != 4 {
+        eprintln("FAIL: gltf mesh/joint counts mismatch");
+        return 1;
+    }
+    assets_mesh_free(mesh);
+
+    let img_path = path_join(fixture_dir, "albedo.ppm");
+    let img = assets_load_image(img_path);
+    if img <= 0 { eprintln("FAIL: assets_load_image"); return 1; }
+    if assets_image_width(img) != 4 || assets_image_height(img) != 4 {
+        eprintln("FAIL: image dimensions mismatch");
+        return 1;
+    }
+    assets_image_free(img);
+
+    let font = assets_load_font("builtin:sans", 16.0);
+    if font <= 0 || assets_font_measure(font, "CADL v16C") <= 10.0 || assets_font_atlas_size(font) < 256 {
+        eprintln("FAIL: font metrics/atlas");
+        return 1;
+    }
+    assets_font_free(font);
+
+    let wav_path = path_join(fixture_dir, "step.wav");
+    let clip = assets_load_audio(wav_path);
+    if clip <= 0 || assets_audio_rate(clip) != 44100 || assets_audio_frames(clip) != 4410 {
+        eprintln("FAIL: audio wav load");
+        return 1;
+    }
+    assets_audio_listener(vec3(0.0, 0.0, 0.0), 0.0, -1.0);
+    let voice = assets_audio_play_3d(clip, vec3(4.0, 0.0, 0.0), 1.0);
+    let vgain = assets_audio_voice_gain(voice);
+    let vpan = assets_audio_voice_pan(voice);
+    if vgain <= 0.4 || vgain >= 0.6 || vpan < 0.9 {
+        eprintln("FAIL: 3D spatial audio gain/pan");
+        return 1;
+    }
+    assets_audio_free(clip);
+    println("  [OK] cadl-assets (glTF rig, texture, font metrics, 3D spatial WAV)");
+
+    // === 2. cadl-physics (2D Box2D v3-style + 3D JoltC-style) ===
+    let w2 = phys2d_world_create(vec2(0.0, -9.81));
+    let floor2 = phys2d_body_static(w2, vec2(0.0, 0.0), vec2(20.0, 0.5), 0.4);
+    let sensor2 = phys2d_sensor_create(w2, vec2(0.0, 1.2), vec2(2.0, 0.8));
+    let box2 = phys2d_body_dynamic(w2, vec2(0.0, 3.0), vec2(0.5, 0.5), 0.4);
+    let total_contacts: i32 = 0;
+    let sensor_triggered: i32 = 0;
+    for step in 0..90 {
+        total_contacts = total_contacts + phys2d_step(w2, 0.016666, 4);
+        if phys2d_sensor_overlaps(w2, sensor2) > 0 {
+            sensor_triggered = 1;
+        }
+    }
+    let pos2 = phys2d_body_pos(w2, box2);
+    let hit2 = phys2d_raycast(w2, vec2(0.0, 5.0), vec2(0.0, -1.0), 10.0);
+    if total_contacts == 0 || sensor_triggered == 0 || pos2.y < 0.8 || hit2 != box2 {
+        eprintln("FAIL: cadl-physics 2D step/sensor/raycast");
+        return 1;
+    }
+    phys2d_world_destroy(w2);
+
+    let w3 = phys3d_world_create(vec3(0.0, -9.81, 0.0));
+    let floor3 = phys3d_box_static(w3, vec3(0.0, 0.0, 0.0), vec3(10.0, 0.5, 10.0), 0.2);
+    let crate3 = phys3d_box_dynamic(w3, vec3(0.0, 4.0, 0.0), vec3(0.5, 0.5, 0.5), 0.2);
+    for step in 0..90 {
+        phys3d_step(w3, 0.016666, 4);
+    }
+    let pos3 = phys3d_body_pos(w3, crate3);
+    let hit3 = phys3d_raycast(w3, vec3(0.0, 6.0, 0.0), vec3(0.0, -1.0, 0.0), 10.0);
+    if pos3.y < 0.8 || hit3 != crate3 {
+        eprintln("FAIL: cadl-physics 3D step/raycast");
+        return 1;
+    }
+    phys3d_world_destroy(w3);
+    println("  [OK] cadl-physics (2D collisions/sensors/raycasts + 3D JoltC-style solver)");
+
+    // === 3. cadl-net (Loopback UDP + GGPO Rollback paired with @persist) ===
+    let ha = net_host_create(7777, 4);
+    let hb = net_host_create(7778, 4);
+    let peer = net_connect_loopback(ha, hb);
+    let seq1 = net_send_reliable(ha, peer, 1, 1);
+    let seq2 = net_send_unreliable(ha, peer, 2, 1);
+    if seq1 != 1 || seq2 != 2 || net_poll(hb) != 2 {
+        eprintln("FAIL: cadl-net loopback send/poll");
+        return 1;
+    }
+
+    // Simulate GGPO rollback with @persist state snapshots
+    let rb = rb_create(16);
+    let st = MatchState { frame: 0, p1_x: 0, p2_x: 0 };
+    let ring = vec<MatchState>();
+    ring.push(st);
+
+    // Frames 1..3: Peer B predicts remote input = 0 while local input = +1
+    for f in 1..4 {
+        rb_push_local(rb, f, 1);
+        let pred_rem = rb_predict_remote(rb, f);
+        st = step_match(st, 1, pred_rem);
+        ring.push(st);
+    }
+    // Now Peer B receives delayed packets from Peer A: remote actually pressed +1 on frames 1 & 2!
+    while net_poll(hb) > 0 {
+        let rf = net_recv_frame(hb);
+        let rp = net_recv_payload(hb);
+        net_recv_pop(hb);
+        rb_receive_remote(rb, rf, rp);
+    }
+    if !rb_needs_rollback(rb) || rb_target_frame(rb) != 1 {
+        eprintln("FAIL: cadl-net GGPO misprediction detection");
+        return 1;
+    }
+    // Rewind to frame 0 and re-simulate frames 1..3 with authoritative inputs
+    let rb_from = rb_target_frame(rb);
+    st = ring[rb_from - 1];
+    for f in rb_from..4 {
+        let li = rb_local_input(rb, f);
+        let ri = rb_remote_input(rb, f);
+        st = step_match(st, li, ri);
+    }
+    rb_clear_rollback(rb);
+    // Expected: p1_x = 3*2 = 6, p2_x = 3*2 = 6 (frame 1:+1, frame 2:+1, frame 3 predicted from last confirmed:+1)
+    if st.frame != 3 || st.p1_x != 6 || st.p2_x != 6 {
+        eprintln("FAIL: cadl-net GGPO rollback convergence");
+        return 1;
+    }
+    rb_destroy(rb);
+    net_host_destroy(ha);
+    net_host_destroy(hb);
+    println("  [OK] cadl-net (reliable/unreliable loopback + GGPO rollback sync)");
+
+    // === 4. cadl-ui (Immediate-mode GPU flexbox panels, scroll, slider, text input) ===
+    ui_text_set("chat_box", "hi ");
+    // Frame 1: click inside chat_box to focus & type "cadl", drag slider to 75%, scroll list
+    ui_begin_frame(1280.0, 720.0, vec2(170.0, 128.0), true, -2.0, "cadl");
+    ui_begin_column("main_panel", 20.0, 20.0, 300.0, 400.0, 10.0, 8.0);
+    ui_label("CADL Native Chat", 280.0, 24.0);
+    let vol = ui_slider("Voice Gain", 0.25, 0.0, 1.0, 280.0, 24.0);
+    ui_begin_scroll("msg_list", 280.0, 40.0, 200.0);
+    ui_label("Message 1", 260.0, 20.0);
+    ui_end_scroll();
+    // Text input placed at y = 20 + 10 + 24 + 8 + 24 + 8 + 40 + 8 = 142? Let's click it cleanly on frame 2
+    let typed_now = ui_text_input("chat_box", 280.0, 28.0);
+    let ix = ui_last_widget_x();
+    let iy = ui_last_widget_y();
+    let clicked = ui_button("Send", 120.0, 30.0);
+    let bx = ui_last_widget_x();
+    let by = ui_last_widget_y();
+    ui_end_panel();
+    ui_end_frame();
+
+    // Frame 2: focus text input at (ix+10, iy+10) and type "v16C"
+    ui_begin_frame(1280.0, 720.0, vec2(ix + 10.0, iy + 10.0), true, 0.0, "v16C");
+    ui_begin_column("main_panel", 20.0, 20.0, 300.0, 400.0, 10.0, 8.0);
+    ui_label("CADL Native Chat", 280.0, 24.0);
+    let vol2 = ui_slider("Voice Gain", vol, 0.0, 1.0, 280.0, 24.0);
+    ui_begin_scroll("msg_list", 280.0, 40.0, 200.0);
+    ui_label("Message 1", 260.0, 20.0);
+    ui_end_scroll();
+    let changed = ui_text_input("chat_box", 280.0, 28.0);
+    let clicked2 = ui_button("Send", 120.0, 30.0);
+    ui_end_panel();
+    ui_end_frame();
+
+    // Frame 3: click Send button at (bx+10, by+10)
+    ui_begin_frame(1280.0, 720.0, vec2(bx + 10.0, by + 10.0), true, 0.0, "");
+    ui_begin_column("main_panel", 20.0, 20.0, 300.0, 400.0, 10.0, 8.0);
+    ui_label("CADL Native Chat", 280.0, 24.0);
+    let vol3 = ui_slider("Voice Gain", vol2, 0.0, 1.0, 280.0, 24.0);
+    ui_begin_scroll("msg_list", 280.0, 40.0, 200.0);
+    ui_label("Message 1", 260.0, 20.0);
+    ui_end_scroll();
+    let changed3 = ui_text_input("chat_box", 280.0, 28.0);
+    let clicked3 = ui_button("Send", 120.0, 30.0);
+    ui_end_panel();
+    ui_end_frame();
+
+    let cmds = ui_draw_cmd_count();
+    let txt = ui_text_value("chat_box");
+    if !changed || !str_eq(txt, "hi v16C") || !clicked3 || cmds < 10 {
+        eprintln("FAIL: cadl-ui layout/input/button/draw_cmds");
+        return 1;
+    }
+    println("  [OK] cadl-ui (flexbox layout, scroll clip, slider, text input, button, GPU draw cmds)");
+
+    println("[v16C] ALL 4 OFFICIAL CORE PACKAGES VERIFIED!");
+    return 0;
+}

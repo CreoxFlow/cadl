@@ -1266,16 +1266,16 @@ fn cg_emit_stmt(p: Program, sb: ptr, id: i32, depth: i32, loop_counter: vec<i32>
                 let fd = p.struct_fields[sd.field_start + j];
                 if is_vec_math_type(fd.type_name) {
                     let dim = math_vec_dim(fd.type_name);
-                    cg_indent(sb, depth + 1); sb_push(sb, "float * restrict "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_x = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_x;");
-                    cg_indent(sb, depth + 1); sb_push(sb, "float * restrict "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_y = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_y;");
-                    if dim >= 3 { cg_indent(sb, depth + 1); sb_push(sb, "float * restrict "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_z = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_z;"); }
-                    if dim >= 4 { cg_indent(sb, depth + 1); sb_push(sb, "float * restrict "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_w = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_w;"); }
+                    cg_indent(sb, depth + 1); sb_push(sb, "float * CADL_RESTRICT "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_x = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_x;");
+                    cg_indent(sb, depth + 1); sb_push(sb, "float * CADL_RESTRICT "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_y = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_y;");
+                    if dim >= 3 { cg_indent(sb, depth + 1); sb_push(sb, "float * CADL_RESTRICT "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_z = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_z;"); }
+                    if dim >= 4 { cg_indent(sb, depth + 1); sb_push(sb, "float * CADL_RESTRICT "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, "_w = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, "_w;"); }
                 } else {
-                    cg_indent(sb, depth + 1); sb_push(sb, cg_c_type(fd.type_name)); sb_push(sb, " * restrict "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, " = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, ";");
+                    cg_indent(sb, depth + 1); sb_push(sb, cg_c_type(fd.type_name)); sb_push(sb, " * CADL_RESTRICT "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, " = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, ";");
                 }
             }
             sb_push_line(sb, "#if defined(__GNUC__) && !defined(__TINYC__)");
-            sb_push_line(sb, "#pragma GCC ivdep");
+            sb_push_line(sb, "CADL_IVDEP");
             sb_push_line(sb, "#endif");
             cg_indent(sb, depth + 1);
             sb_push(sb, "for (int32_t "); sb_push(sb, idx_name); sb_push(sb, " = 0; "); sb_push(sb, idx_name); sb_push(sb, " < _soa_len_"); sb_push_i32(sb, lid); sb_push(sb, "; "); sb_push(sb, idx_name); sb_push_line(sb, "++) {");
@@ -1395,6 +1395,9 @@ fn cg_emit_stmt(p: Program, sb: ptr, id: i32, depth: i32, loop_counter: vec<i32>
 }
 
 fn cg_emit_fn_sig(p: Program, sb: ptr, fd: FnDecl, cname: str, tsub: map<str, str>) {
+    if fd.is_export == 1 {
+        sb_push(sb, "CADL_EXPORT ");
+    }
     let rt = subst_type(fd.ret_type, tsub);
     sb_push(sb, cg_c_type(rt));
     sb_push(sb, " ");
@@ -1512,12 +1515,12 @@ fn cg_emit_persist_impl(p: Program, sb: ptr, sd: StructDecl) {
     sb_push_line(sb, "    return true;");
     sb_push_line(sb, "}");
 
-    sb_push(sb, "void cadl_persist_"); sb_push(sb, sname); sb_push(sb, "_export(const "); sb_push(sb, sname); sb_push_line(sb, " *s, uint8_t **out_buf, int32_t *out_len) {");
+    sb_push(sb, "CADL_EXPORT void cadl_persist_"); sb_push(sb, sname); sb_push(sb, "_export(const "); sb_push(sb, sname); sb_push_line(sb, " *s, uint8_t **out_buf, int32_t *out_len) {");
     sb_push_line(sb, "    CadlPersistBuf b; cadl_pbuf_init(&b);");
     sb_push(sb, "    cadl_persist_"); sb_push(sb, sname); sb_push_line(sb, "_serialize(s, &b);");
     sb_push_line(sb, "    *out_buf = b.data; *out_len = b.len;");
     sb_push_line(sb, "}");
-    sb_push(sb, "bool cadl_persist_"); sb_push(sb, sname); sb_push(sb, "_import("); sb_push(sb, sname); sb_push_line(sb, " *s, const uint8_t *buf, int32_t len) {");
+    sb_push(sb, "CADL_EXPORT bool cadl_persist_"); sb_push(sb, sname); sb_push(sb, "_import("); sb_push(sb, sname); sb_push_line(sb, " *s, const uint8_t *buf, int32_t len) {");
     sb_push(sb, "    return cadl_persist_"); sb_push(sb, sname); sb_push_line(sb, "_deserialize(s, buf, len);");
     sb_push_line(sb, "}");
 
@@ -1564,9 +1567,16 @@ fn emit_c_program(p: Program, runtime_hdr: str) -> str {
     for hdr in p.c_includes {
         if !inc_seen.has(hdr) {
             inc_seen.set(hdr, 1);
-            sb_push(sb, "#include <");
-            sb_push(sb, hdr);
-            sb_push_line(sb, ">");
+            let norm = str_replace(hdr, "\\", "/");
+            if str_contains(norm, "/") || str_contains(norm, ":") {
+                sb_push(sb, "#include \"");
+                sb_push(sb, norm);
+                sb_push_line(sb, "\"");
+            } else {
+                sb_push(sb, "#include <");
+                sb_push(sb, norm);
+                sb_push_line(sb, ">");
+            }
         }
     }
     sb_push_line(sb, "");
@@ -1851,30 +1861,131 @@ fn emit_c_program(p: Program, runtime_hdr: str) -> str {
         sb_push_line(sb, "");
     }
 
-    // 10. C entry point wrapper
-    let main_ret = "void";
+    // 10. C entry point wrapper (omitted for --dll / --static libraries or CADL_NO_MAIN)
     if p.fn_map.has("main") {
-        main_ret = p.fns[p.fn_map.get("main")].ret_type;
-    }
-    sb_push_line(sb, "int main(int argc, char **argv) {");
-    sb_push_line(sb, "    _cadl_argc = argc;");
-    sb_push_line(sb, "    _cadl_argv = argv;");
-    if str_eq(main_ret, "i32") {
-        sb_push_line(sb, "    int _rc = (int)_cadl_user_main();");
-        sb_push_line(sb, "#ifdef CADL_PROFILE");
-        sb_push_line(sb, "    profile_report();");
+        let main_ret = p.fns[p.fn_map.get("main")].ret_type;
+        sb_push_line(sb, "#ifndef CADL_NO_MAIN");
+        sb_push_line(sb, "int main(int argc, char **argv) {");
+        sb_push_line(sb, "    _cadl_argc = argc;");
+        sb_push_line(sb, "    _cadl_argv = argv;");
+        if str_eq(main_ret, "i32") {
+            sb_push_line(sb, "    int _rc = (int)_cadl_user_main();");
+            sb_push_line(sb, "#ifdef CADL_PROFILE");
+            sb_push_line(sb, "    profile_report();");
+            sb_push_line(sb, "#endif");
+            sb_push_line(sb, "    return _rc;");
+        } else {
+            sb_push_line(sb, "    _cadl_user_main();");
+            sb_push_line(sb, "#ifdef CADL_PROFILE");
+            sb_push_line(sb, "    profile_report();");
+            sb_push_line(sb, "#endif");
+            sb_push_line(sb, "    return 0;");
+        }
+        sb_push_line(sb, "}");
         sb_push_line(sb, "#endif");
-        sb_push_line(sb, "    return _rc;");
-    } else {
-        sb_push_line(sb, "    _cadl_user_main();");
-        sb_push_line(sb, "#ifdef CADL_PROFILE");
-        sb_push_line(sb, "    profile_report();");
-        sb_push_line(sb, "#endif");
-        sb_push_line(sb, "    return 0;");
     }
-    sb_push_line(sb, "}");
 
     let out = sb_to_str(sb);
     sb_free(sb);
     return out;
+}
+
+// ============================================================================
+// v16A: Auto-generated C99 / C++17 extern "C" ABI Header (.h)
+// ============================================================================
+fn emit_c_header(p: Program, module_name: str) -> str {
+    let sb = sb_with_cap(4096);
+    let guard = str_concat("CADL_ABI_", str_concat(module_name, "_H"));
+    sb_push_line(sb, "/* Auto-generated by CADL v16A C ABI Header Emitter -- DO NOT EDIT */");
+    sb_push(sb, "#ifndef "); sb_push_line(sb, guard);
+    sb_push(sb, "#define "); sb_push_line(sb, guard);
+    sb_push_line(sb, "");
+    sb_push_line(sb, "#include <stdint.h>");
+    sb_push_line(sb, "#include <stdbool.h>");
+    sb_push_line(sb, "#include <stddef.h>");
+    sb_push_line(sb, "");
+    sb_push_line(sb, "#if defined(_WIN32)");
+    sb_push_line(sb, "  #if defined(CADL_BUILDING_DLL)");
+    sb_push_line(sb, "    #define CADL_API __declspec(dllexport)");
+    sb_push_line(sb, "  #elif defined(CADL_USING_DLL)");
+    sb_push_line(sb, "    #define CADL_API __declspec(dllimport)");
+    sb_push_line(sb, "  #else");
+    sb_push_line(sb, "    #define CADL_API");
+    sb_push_line(sb, "  #endif");
+    sb_push_line(sb, "#else");
+    sb_push_line(sb, "  #define CADL_API");
+    sb_push_line(sb, "#endif");
+    sb_push_line(sb, "");
+    sb_push_line(sb, "#ifdef __cplusplus");
+    sb_push_line(sb, "extern \"C\" {");
+    sb_push_line(sb, "#endif");
+    sb_push_line(sb, "");
+    sb_push_line(sb, "#ifndef CADL_MATH_TYPES_DEFINED");
+    sb_push_line(sb, "#define CADL_MATH_TYPES_DEFINED");
+    sb_push_line(sb, "typedef struct { float x, y; } cadl_vec2;");
+    sb_push_line(sb, "typedef struct { float x, y, z; } cadl_vec3;");
+    sb_push_line(sb, "typedef struct { float x, y, z, w; } cadl_vec4;");
+    sb_push_line(sb, "typedef struct { float x, y, z, w; } cadl_quat;");
+    sb_push_line(sb, "typedef struct { float m[16]; } cadl_mat4;");
+    sb_push_line(sb, "#endif");
+    sb_push_line(sb, "");
+
+    for i in 0..p.structs.len {
+        let sd = p.structs[i];
+        if sd.tparam_count > 0 || sd.is_soa == 1 { continue; }
+        if sd.is_export == 1 || sd.is_repr_c == 1 || sd.is_persist == 1 {
+            sb_push(sb, "typedef struct "); sb_push(sb, sd.name); sb_push_line(sb, " {");
+            for j in 0..sd.field_count {
+                let fd = p.struct_fields[sd.field_start + j];
+                sb_push(sb, "    ");
+                sb_push(sb, cg_c_type(fd.type_name));
+                sb_push(sb, " ");
+                sb_push(sb, fd.name);
+                sb_push_line(sb, ";");
+            }
+            sb_push(sb, "} "); sb_push(sb, sd.name); sb_push_line(sb, ";");
+            sb_push_line(sb, "");
+        }
+    }
+
+    for i in 0..p.structs.len {
+        let sd = p.structs[i];
+        if sd.is_persist == 1 {
+            sb_push(sb, "CADL_API void cadl_persist_"); sb_push(sb, sd.name); sb_push(sb, "_export(const "); sb_push(sb, sd.name); sb_push_line(sb, " *s, uint8_t **out_buf, int32_t *out_len);");
+            sb_push(sb, "CADL_API bool cadl_persist_"); sb_push(sb, sd.name); sb_push(sb, "_import("); sb_push(sb, sd.name); sb_push_line(sb, " *s, const uint8_t *buf, int32_t len);");
+        }
+    }
+    sb_push_line(sb, "");
+
+    for i in 0..p.fns.len {
+        let fd = p.fns[i];
+        if fd.is_export != 1 || fd.tparam_count > 0 { continue; }
+        sb_push(sb, "CADL_API ");
+        sb_push(sb, cg_c_type(fd.ret_type));
+        sb_push(sb, " ");
+        sb_push(sb, fd.name);
+        sb_push(sb, "(");
+        if fd.param_count == 0 {
+            sb_push(sb, "void");
+        } else {
+            for j in 0..fd.param_count {
+                if j > 0 { sb_push(sb, ", "); }
+                let pm = p.fn_params[fd.param_start + j];
+                sb_push(sb, cg_c_type(pm.type_name));
+                sb_push(sb, " ");
+                sb_push(sb, pm.name);
+            }
+        }
+        sb_push_line(sb, ");");
+    }
+
+    sb_push_line(sb, "");
+    sb_push_line(sb, "#ifdef __cplusplus");
+    sb_push_line(sb, "}");
+    sb_push_line(sb, "#endif");
+    sb_push_line(sb, "");
+    sb_push(sb, "#endif /* "); sb_push(sb, guard); sb_push_line(sb, " */");
+    let res = sb_to_str(sb);
+    sb_free(sb);
+    return res;
 }

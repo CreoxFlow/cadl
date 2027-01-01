@@ -1,0 +1,110 @@
+// CADL v16.0.0 Flagship Showcase — UE5 100,000-Entity Auto-SIMD Swarm
+// Build into a drop-in Unreal Engine 5 plugin with:
+//   cadlc build --unreal examples/unreal_swarm_demo/swarm_100k.cadl --out <UEProject>/Plugins/CadlBridge
+
+soa struct Boid {
+    x: f32,
+    y: f32,
+    z: f32,
+    vx: f32,
+    vy: f32,
+    vz: f32
+}
+
+@persist
+@export
+@repr(C)
+struct SwarmConfig {
+    frame: i32,
+    count: i32,
+    cohesion: f32,
+    speed: f32,
+    attractor_x: f32,
+    attractor_y: f32,
+    attractor_z: f32
+}
+
+// Steps N flocking/projectile boids in a contiguous Structure-of-Arrays pool
+// and returns the summed X/Y/Z energy checksum for deterministic verification.
+@export
+fn swarm_step_batch(count: i32, dt: f32, cohesion: f32, ax: f32, ay: f32, az: f32) -> f32 {
+    let n: i32 = count;
+    if n < 1 { n = 1; }
+    let pool = soa_pool<Boid>(n);
+    for i in 0..n {
+        let ix = (i % 100) as f32;
+        let iy = ((i / 10) % 40) as f32;
+        let iz = ((i / 100) % 100) as f32;
+        let iv = (i % 30) as f32;
+        pool.push(Boid {
+            x: ix - 50.0,
+            y: iy + 5.0,
+            z: iz - 50.0,
+            vx: (iv * 0.1) - 1.5,
+            vy: 0.25,
+            vz: (iv * 0.05) - 0.75
+        });
+    }
+    let checksum: f32 = 0.0;
+    for b in pool {
+        let dx = ax - b.x;
+        let dy = ay - b.y;
+        let dz = az - b.z;
+        b.vx = b.vx + dx * cohesion * dt;
+        b.vy = b.vy + dy * cohesion * dt;
+        b.vz = b.vz + dz * cohesion * dt;
+        b.x = b.x + b.vx * dt;
+        b.y = b.y + b.vy * dt;
+        b.z = b.z + b.vz * dt;
+        checksum = checksum + b.x + b.y + b.z;
+    }
+    return checksum;
+}
+
+@export
+fn swarm_attractor_orbit(time_sec: f32, radius: f32) -> vec3 {
+    let t = time_sec * 0.75;
+    let x = cos(t) * radius;
+    let y = 25.0 + sin(t * 1.5) * 8.0;
+    let z = sin(t) * radius;
+    return vec3(x, y, z);
+}
+
+struct SwarmVertIn {
+    pos: vec3,
+    normal: vec3,
+    uv: vec2
+}
+
+struct SwarmUniforms {
+    mvp: mat4,
+    glow_color: vec4,
+    time: f32
+}
+
+struct SwarmVertOut {
+    clip_pos: vec4,
+    uv: vec2,
+    normal: vec3
+}
+
+@vertex
+fn swarm_vs(v: SwarmVertIn, u: SwarmUniforms) -> SwarmVertOut {
+    let p4 = vec4(v.pos.x, v.pos.y, v.pos.z, 1.0);
+    return SwarmVertOut {
+        clip_pos: u.mvp * p4,
+        uv: v.uv,
+        normal: v.normal
+    };
+}
+
+@fragment
+fn swarm_fs(inp: SwarmVertOut, u: SwarmUniforms) -> vec4 {
+    let rim = vec4(inp.uv.x, inp.uv.y, 0.9, 1.0);
+    return lerp(rim, u.glow_color, 0.5);
+}
+
+shader SwarmInstanced {
+    vertex: swarm_vs,
+    fragment: swarm_fs
+}

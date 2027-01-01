@@ -1,0 +1,5 @@
+[package]
+name = "cadl-ui"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "CADL v16C immediate-mode GPU flexbox UI: panels, buttons, text input, scroll lists, and inspector sliders for HUDs and native desktop apps"

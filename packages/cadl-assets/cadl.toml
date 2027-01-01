@@ -1,0 +1,5 @@
+[package]
+name = "cadl-assets"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "CADL v16C core asset pipeline: cgltf (glTF/GLB meshes & rigs), stb_image (PNG/JPG/HDR), stb_truetype (UI fonts), and miniaudio (WAV/OGG/MP3 + 3D spatial audio)"

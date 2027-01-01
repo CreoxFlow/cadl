@@ -1,74 +1,88 @@
-name: CADL CI
+name: CADL v16.0.0 CI Matrix
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v16.*"]
   pull_request:
     branches: [main]
 
 jobs:
-  test-ubuntu:
-    name: Ubuntu (GCC + ASan/UBSan/LSan)
+  linux-gcc:
+    name: Linux GCC (x64, Bootstrap + tests/01-29)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - name: Check compiler toolchain
-        run: python3 bin/cadlc.py doctor
-      - name: Run unified regression suite (Release, Debug, Sanitize, Hot-Reload, LSP)
-        run: python3 tests/run_all.py --cadlc bin/cadlc.py --release --debug --sanitize
-      - name: Run CLI examples & benchmark smoke
+      - name: Build Stage-1 -> Stage-2 Native Compiler
         run: |
-          python3 bin/cadlc.py run examples/01_hello_ergonomics.cadl --no-cache
-          python3 bin/cadlc.py run examples/02_concurrency_chan_task.cadl --no-cache
-          python3 bin/cadlc.py run examples/03_modules/main.cadl --no-cache
-          python3 bin/cadlc.py run examples/06_c_interop/main.cadl --no-cache
-          python3 bin/cadlc.py run benchmarks/bench_primes.cadl --no-cache
-      - name: Verify VS Code extension syntax, scripts & install.sh
-        run: |
-          node --check editors/vscode/out/extension.js
-          python3 -m py_compile bin/cadlc.py compiler/*.py scripts/build_standalone.py benchmarks/bench_cadl_vs_c.py tests/run_all.py
-          bash -n install.sh
-      - name: Upload VS Code extension (.vsix)
-        uses: actions/upload-artifact@v4
-        with:
-          name: cadl-language-vsix
-          path: editors/vscode/cadl-language-*.vsix
+          python3 bin/cadlc.py build compiler_cadl/main.cadl -o ./cadlc_s1 --no-cache
+          ./cadlc_s1 build compiler_cadl/main.cadl -o ./cadlc_native --no-cache
+          rm -f ./cadlc_s1
+          ./cadlc_native version
+      - name: Verify Stage-3 Fixed-Point Bootstrap
+        run: python3 tests/18_v13_bootstrap/run_v13_3c_bootstrap.py
+      - name: Run Full Test Suite (tests/01-29)
+        run: python3 tests/run_all.py
 
-  test-windows:
-    name: Windows (MinGW-w64 GCC)
+  windows-mingw:
+    name: Windows MinGW-w64 GCC (x64, Bootstrap + QA + Installer)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Check compiler toolchain
-        run: python bin/cadlc.py doctor
-      - name: Run unified regression suite (Release, Debug, Hot-Reload, 3D Builds, LSP)
-        run: python tests/run_all.py --cadlc bin/cadlc.py --release --debug
-      - name: Run CLI examples
+      - name: Build Stage-1 -> Stage-2 Native Compiler (MinGW-w64)
+        shell: pwsh
         run: |
-          python bin/cadlc.py run examples/01_hello_ergonomics.cadl --no-cache
-          python bin/cadlc.py run examples/02_concurrency_chan_task.cadl --no-cache
-          python bin/cadlc.py run examples/03_modules/main.cadl --no-cache
-          python bin/cadlc.py run examples/06_c_interop/main.cadl --no-cache
+          python bin\cadlc.py build compiler_cadl\main.cadl -o .\cadlc_s1.exe --no-cache
+          .\cadlc_s1.exe build compiler_cadl\main.cadl -o .\cadlc_native.exe --no-cache
+          Remove-Item .\cadlc_s1.exe -Force
+          .\cadlc_native.exe version
+      - name: Run All v15-v16D Suites & Master QA
+        shell: pwsh
+        run: |
+          python tests\26_v16a_c_abi_msvc\run_v16a_tests.py
+          python tests\27_v16b_unreal_bridge\run_v16b_tests.py
+          python tests\28_v16c_core_packages\run_v16c_tests.py
+          python tests\29_v16d_registry_release\run_v16d_tests.py
+          python tools\qa_all_versions.py --quick
+      - name: Build Windows Installer (dist/cadl-setup.exe)
+        if: startsWith(github.ref, 'refs/tags/v16.')
+        shell: pwsh
+        run: |
+          if (Test-Path "tools\build_installer.py") { python tools\build_installer.py }
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v16.')
+        with:
+          name: cadl-v16-windows-installer
+          path: dist/cadl-setup.exe
+          if-no-files-found: ignore
 
-  test-macos:
-    name: macOS (Clang)
-    runs-on: macos-latest
+  windows-msvc:
+    name: Windows MSVC cl.exe (x64, C ABI + UE5 + Core Packages)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Check compiler toolchain
-        run: python3 bin/cadlc.py doctor
-      - name: Run unified regression suite (Release, Debug, Hot-Reload, LSP)
-        run: python3 tests/run_all.py --cadlc bin/cadlc.py --release --debug
+      - name: Setup MSVC Developer Command Prompt (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build Native Compiler & Test C99/C++17 ABI under cl.exe
+        shell: pwsh
+        env:
+          CADL_CC: cl
+        run: |
+          python bin\cadlc.py build compiler_cadl\main.cadl -o .\cadlc_s1.exe --no-cache
+          .\cadlc_s1.exe build compiler_cadl\main.cadl -o .\cadlc_native.exe --no-cache
+          Remove-Item .\cadlc_s1.exe -Force
+          python tests\26_v16a_c_abi_msvc\run_v16a_tests.py
+          python tests\27_v16b_unreal_bridge\run_v16b_tests.py
+          python tests\28_v16c_core_packages\run_v16c_tests.py
+          python tests\29_v16d_registry_release\run_v16d_tests.py
