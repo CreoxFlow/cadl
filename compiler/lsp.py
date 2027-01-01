@@ -146,8 +146,26 @@ def _extract_doc_comments_by_line(text: str) -> Dict[int, str]:
     return docs
 
 
+def _find_official_packages_dir(start_dir: str = "") -> Optional[str]:
+    """Locate the CADL official packages/ directory containing index.json."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = []
+    if start_dir:
+        candidates.append(os.path.join(start_dir, "packages"))
+        candidates.append(os.path.join(os.path.dirname(start_dir), "packages"))
+    env_home = os.environ.get("CADL_HOME", "")
+    if env_home:
+        candidates.append(os.path.join(env_home, "packages"))
+    candidates.append(os.path.join(repo_root, "packages"))
+    candidates.append(os.path.join(os.getcwd(), "packages"))
+    for d in candidates:
+        if os.path.isfile(os.path.join(d, "index.json")):
+            return os.path.abspath(d)
+    return None
+
+
 def _resolve_local_module_path(target: str, base_dir: str) -> Optional[str]:
-    """Best-effort resolution of a local module name (`math_mod`, `foo/bar`, `file.cadl`)."""
+    """Best-effort resolution of a local module name or official CADL package (`cadl-http`, `cadl-input`)."""
     raw = target.strip().strip('"')
     cands = [raw]
     if not raw.endswith(".cadl"):
@@ -157,6 +175,11 @@ def _resolve_local_module_path(target: str, base_dir: str) -> Optional[str]:
             p = os.path.abspath(os.path.join(base, c))
             if os.path.isfile(p):
                 return p
+    pkg_dir = _find_official_packages_dir(base_dir)
+    if pkg_dir:
+        lib_p = os.path.join(pkg_dir, raw, "src", "lib.cadl")
+        if os.path.isfile(lib_p):
+            return os.path.abspath(lib_p)
     return None
 
 
@@ -164,7 +187,40 @@ class CadlLspServer:
     def __init__(self):
         self.docs: Dict[str, str] = {}
         self.symbols: Dict[str, Dict[str, object]] = {}  # abs_path -> index dict
+        self.pkg_meta: Dict[str, Dict[str, str]] = {}    # pkg_name -> metadata from packages/index.json
+        self.pkg_symbols: Dict[str, Tuple[str, str, int, str, str]] = {}  # sym -> (pkg, sig, line, file, doc)
+        self._packages_indexed = False
         self.running = True
+
+    def _ensure_official_packages_indexed(self, base_dir: str = ""):
+        if self._packages_indexed:
+            return
+        self._packages_indexed = True
+        pkg_dir = _find_official_packages_dir(base_dir)
+        if not pkg_dir:
+            return
+        idx_path = os.path.join(pkg_dir, "index.json")
+        try:
+            data = json.loads(open(idx_path, "r", encoding="utf-8").read())
+            self.pkg_meta = data.get("packages", {})
+        except Exception:
+            self.pkg_meta = {}
+        for pkg_name in sorted(self.pkg_meta.keys()):
+            lib_p = os.path.join(pkg_dir, pkg_name, "src", "lib.cadl")
+            if not os.path.isfile(lib_p):
+                continue
+            try:
+                text = open(lib_p, "r", encoding="utf-8", errors="replace").read()
+            except Exception:
+                continue
+            doc_map = _extract_doc_comments_by_line(text)
+            for lineno, raw in enumerate(text.splitlines(), 1):
+                m = re.match(r"^\s*pub\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(\([^)]*\)(?:\s*->\s*[A-Za-z0-9_<>,\s\[\]]+)?)", raw)
+                if m:
+                    fn_name = m.group(1)
+                    sig = f"pub fn {fn_name}{m.group(2).strip()}"
+                    doc = doc_map.get(lineno, self.pkg_meta.get(pkg_name, {}).get("description", ""))
+                    self.pkg_symbols[fn_name] = (pkg_name, sig, lineno, os.path.abspath(lib_p), doc)
 
     def _parse_symbol_table(self, abs_path: str, text: str) -> Dict[str, object]:
         doc_map = _extract_doc_comments_by_line(text)
@@ -547,6 +603,26 @@ class CadlLspServer:
                 items.append({"label": bname, "kind": 3, "detail": f"builtin fn {bname}({ps}) -> {rt}"})
         for pname, pinfo in BUILTIN_PACKAGES.items():
             items.append({"label": pname, "kind": 9, "detail": f"std package v{pinfo['version']}"})
+        self._ensure_official_packages_indexed(os.path.dirname(abs_path) if abs_path else "")
+        seen_labels = {it["label"] for it in items}
+        for pname, pmeta in self.pkg_meta.items():
+            if pname not in seen_labels:
+                items.append({
+                    "label": pname,
+                    "kind": 9,
+                    "detail": f"official package v{pmeta.get('version', '1.0.0')}",
+                    "documentation": pmeta.get("description", ""),
+                })
+                seen_labels.add(pname)
+        for fn_name, (pname, sig, _, _, fdoc) in self.pkg_symbols.items():
+            if fn_name not in seen_labels:
+                items.append({
+                    "label": fn_name,
+                    "kind": 3,
+                    "detail": f"[{pname}] {sig}",
+                    "documentation": fdoc,
+                })
+                seen_labels.add(fn_name)
         return items
 
     def _hover(self, uri: str, line_idx: int, col_idx: int) -> Optional[Dict[str, object]]:
@@ -607,6 +683,16 @@ class CadlLspServer:
             doc = "```cadl\nenum Result<T, E> { Ok(T), Err(E) }\n```\nBuilt-in error type supporting `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(def)`, `.unwrap_err()`, `match`, and `defer`-safe `?`."
         elif not doc and word == "Task":
             doc = "```cadl\nTask<T>\n```\nTyped handle returned by `spawn(...)`. Call `.join()` to block until the worker finishes and retrieve `T`."
+
+        # 7. Official CADL packages (all 26 packages in packages/)
+        if not doc:
+            self._ensure_official_packages_indexed(os.path.dirname(abs_path) if abs_path else "")
+            if word in self.pkg_symbols:
+                pname, sig, _, _, fdoc = self.pkg_symbols[word]
+                doc = f"```cadl\n{sig}\n```\n\n*Official package `{pname}`*" + (f"\n\n{fdoc}" if fdoc else "")
+            elif word in self.pkg_meta:
+                pmeta = self.pkg_meta[word]
+                doc = f"```cadl\nimport \"{word}\"\n```\n\n{pmeta.get('description', '')}"
 
         if not doc:
             return None
@@ -676,6 +762,16 @@ class CadlLspServer:
                         "uri": _path_to_uri(fp),
                         "range": {"start": {"line": ln0, "character": 0}, "end": {"line": ln0, "character": len(word)}},
                     }
+
+        # 8. Cross-file go-to-definition across all 26 official CADL packages
+        self._ensure_official_packages_indexed(os.path.dirname(abs_path) if abs_path else "")
+        if word in self.pkg_symbols:
+            _, _, ln, fp, _ = self.pkg_symbols[word]
+            ln0 = max(0, (ln or 1) - 1)
+            return {
+                "uri": _path_to_uri(fp),
+                "range": {"start": {"line": ln0, "character": 0}, "end": {"line": ln0, "character": len(word)}},
+            }
         return None
 
     def _document_symbols(self, uri: str) -> List[Dict[str, object]]:

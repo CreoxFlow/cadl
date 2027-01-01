@@ -325,25 +325,102 @@ fn make_node(kind: NodeKind, file: str, line: i32, col: i32) -> Node {
     };
 }
 
+fn diag_infer_help(msg: str) -> str {
+    if str_contains(msg, "immutable") || str_contains(msg, "Cannot assign") {
+        return "declare the binding with `let mut ...` to allow reassignment";
+    }
+    if str_contains(msg, "Expected ';'") || str_contains(msg, "expected ';'") {
+        return "add a semicolon `;` at the end of the statement";
+    }
+    if str_contains(msg, "Undefined") || str_contains(msg, "Unknown") || str_contains(msg, "not found") {
+        return "check spelling, declare it with `let`, or import the package defining this symbol";
+    }
+    if str_contains(msg, "mismatch") || str_contains(msg, "Cannot convert") || str_contains(msg, "Expected type") {
+        return "update the type annotation or add an explicit cast (e.g. `as i32` or `as f32`)";
+    }
+    if str_contains(msg, "moved") || str_contains(msg, "use after") {
+        return "clone the value or restructure ownership before moving it";
+    }
+    return "";
+}
+
 fn prog_error(p: Program, code: str, msg: str, file: str, line: i32, col: i32, help: str) {
     p.errors[0] = p.errors[0] + 1;
-    let sb = sb_with_cap(256);
+    let sb = sb_with_cap(512);
     sb_push(sb, "error[");
     sb_push(sb, code);
     sb_push(sb, "]: ");
     sb_push_line(sb, msg);
     if str_len(file) > 0 {
-        sb_push(sb, "  --> ");
+        let ln_s = to_str(line);
+        let pad_n = str_len(ln_s);
+        let mut pad = "";
+        let mut pi: i32 = 0;
+        while pi < pad_n { pad = str_concat(pad, " "); pi = pi + 1; }
+
+        sb_push(sb, pad);
+        sb_push(sb, " --> ");
         sb_push(sb, file);
         sb_push(sb, ":");
-        sb_push_i32(sb, line);
+        sb_push(sb, ln_s);
         sb_push(sb, ":");
         sb_push_i32(sb, col);
         sb_push_line(sb, "");
+
+        if line > 0 && file_exists(file) {
+            let src = file_read(file);
+            let lines = str_split(src, "\n");
+            if line <= lines.len {
+                let raw_line = lines[line - 1];
+                let mut clean_line = raw_line;
+                if str_ends_with(clean_line, "\r") {
+                    clean_line = str_slice(clean_line, 0, str_len(clean_line) - 1);
+                }
+                sb_push(sb, pad);
+                sb_push_line(sb, " |");
+                sb_push(sb, ln_s);
+                sb_push(sb, " | ");
+                sb_push_line(sb, clean_line);
+
+                sb_push(sb, pad);
+                sb_push(sb, " | ");
+                let mut cpos: i32 = col - 1;
+                if cpos < 0 { cpos = 0; }
+                let mut ci: i32 = 0;
+                while ci < cpos {
+                    sb_push(sb, " ");
+                    ci = ci + 1;
+                }
+                let llen = str_len(clean_line);
+                let mut span: i32 = 1;
+                if cpos < llen {
+                    let mut k: i32 = cpos;
+                    while k < llen {
+                        let ch = str_byte_at(clean_line, k);
+                        let is_id = (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch == 95;
+                        if !is_id { break; }
+                        k = k + 1;
+                    }
+                    if k > cpos { span = k - cpos; }
+                }
+                let mut si: i32 = 0;
+                while si < span {
+                    sb_push(sb, "^");
+                    si = si + 1;
+                }
+                sb_push_line(sb, "");
+                sb_push(sb, pad);
+                sb_push_line(sb, " |");
+            }
+        }
     }
-    if str_len(help) > 0 {
-        sb_push(sb, "  help: ");
-        sb_push_line(sb, help);
+    let final_help = help;
+    if str_len(final_help) == 0 {
+        final_help = diag_infer_help(msg);
+    }
+    if str_len(final_help) > 0 {
+        sb_push(sb, "   = help: ");
+        sb_push_line(sb, final_help);
     }
     eprint(sb_to_str(sb));
     sb_free(sb);

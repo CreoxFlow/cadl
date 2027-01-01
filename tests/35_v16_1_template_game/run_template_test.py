@@ -25,7 +25,7 @@ def main():
     print("[v16.1] Testing 'cadlc new my_game --template game' end-to-end...")
 
     ver = run([str(CADLC), "version"], cwd=ROOT).stdout.strip()
-    assert "v16.1.0" in ver, f"Expected v16.1.0 in version banner, got: {ver}"
+    assert ("v16.1" in ver or "v17." in ver), f"Expected v16.1+/v17.x in version banner, got: {ver}"
     print(f"  [OK] Compiler version: {ver}")
 
     with tempfile.TemporaryDirectory(prefix="cadl_v16_1_tmpl_", ignore_cleanup_errors=True) as td:

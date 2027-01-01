@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CADL All-Versions Master Quality Check (v1 -> v16.1.0).
+"""CADL All-Versions Master Quality Check (v1 -> v17.0.0).
 
 Verifies every CADL era, compiler stage, runtime subsystem, graphics/audio engine,
 and cross-version integration in one unified run.
@@ -271,7 +271,7 @@ fn main() -> i32 {
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CADL All-Versions Master Quality Check (v1 -> v16.1.0)")
+    ap = argparse.ArgumentParser(description="CADL All-Versions Master Quality Check (v1 -> v17.0.0)")
     ap.add_argument("--quick", action="store_true", help="Run tests/run_all.py in --release mode only (faster)")
     args = ap.parse_args()
 
@@ -280,7 +280,7 @@ def main():
     native = find_native_cadlc()
 
     print("=" * 78)
-    print("  CADL ALL-VERSIONS MASTER QUALITY CHECK (v1 -> v16.1.0)")
+    print("  CADL ALL-VERSIONS MASTER QUALITY CHECK (v1 -> v17.0.0)")
     print("=" * 78)
     print(f"  Repo root   : {ROOT}")
     print(f"  Stage-0     : {stage0 or 'NOT FOUND'}")
@@ -290,7 +290,7 @@ def main():
     print("[1/5] Toolchain, Version Banner & Packaging")
     if native:
         rc, out, dt = run_cmd([native, "--version"])
-        qa.record("Toolchain", "Native compiler reports v16.1.0", "PASS" if (rc == 0 and "16.1.0" in out) else "FAIL", dt, out)
+        qa.record("Toolchain", "Native compiler reports v17.0.0", "PASS" if (rc == 0 and "17.0.0" in out) else "FAIL", dt, out)
     else:
         qa.record("Toolchain", "Native compiler binary present", "FAIL", 0, "Build cadlc_native first")
 
@@ -351,6 +351,7 @@ def main():
         ("v16.1 Game-Dev Batch 4 (dialogue/synth/pack/achievements)", "tests/33_gamedev_batch4/run_batch4_tests.py"),
         ("v16.1 Systems & Web Batch (crypto/http/ws/sqlite/cli)", "tests/34_systems_web_batch/run_sysweb_tests.py"),
         ("v16.1 Starter Template (cadlc new --template game)", "tests/35_v16_1_template_game/run_template_test.py"),
+        ("v17.0 DX Leap (Rust diagnostics, cadlc doc, cadlc fmt, LSP v2)", "tests/36_v17_dx_lsp_doc/run_v17_tests.py"),
     ]
     for label, rel in v15_suites:
         sp = os.path.join(ROOT, rel)

@@ -674,7 +674,7 @@ fn cmd_bench_native(input_file: str, runs: i32, no_cache: bool) -> i32 {
 }
 
 fn print_usage() {
-    println("CADL v16.1.0 Self-Hosted Compiler (cadlc_native)");
+    println("CADL v17.0.0 Self-Hosted Compiler (cadlc_native)");
     println("Usage:");
     println("  cadlc init [name]                     Initialize a CADL project with cadl.toml");
     println("  cadlc new <name> [--template game]    Create a new CADL project directory");
@@ -683,6 +683,7 @@ fn print_usage() {
     println("  cadlc check [file.cadl]");
     println("  cadlc test [path] [--no-cache]        Discover and run tests/test_*.cadl");
     println("  cadlc fmt [--check] [files...]        Format CADL source files");
+    println("  cadlc doc [paths...] [--out <dir>]    Generate HTML API docs from /// comments");
     println("  cadlc add <pkg> --path <dir>          Add a local package dependency to cadl.toml");
     println("  cadlc emit-c <file.cadl> [-o <out.c>]");
     println("  cadlc build --dll|--static <file.cadl> [-o <out>]");
@@ -701,7 +702,7 @@ fn main() -> i32 {
 
     let cmd = cli_args[1];
     if str_eq(cmd, "version") || str_eq(cmd, "--version") {
-        println("cadlc v16.1.0 (self-hosted native CADL compiler)");
+        println("cadlc v17.0.0 (self-hosted native CADL compiler)");
         return 0;
     }
 
@@ -736,6 +737,22 @@ fn main() -> i32 {
             i = i + 1;
         }
         return cmd_fmt_native(targets, check_only);
+    }
+
+    if str_eq(cmd, "doc") {
+        let out_d = "";
+        let targets = vec<str>();
+        let i: i32 = 2;
+        while i < cli_args.len {
+            if (str_eq(cli_args[i], "--out") || str_eq(cli_args[i], "-o")) && i + 1 < cli_args.len {
+                out_d = cli_args[i + 1];
+                i = i + 2;
+            } else {
+                targets.push(cli_args[i]);
+                i = i + 1;
+            }
+        }
+        return cmd_doc_native(targets, out_d);
     }
 
     if str_eq(cmd, "add") {
