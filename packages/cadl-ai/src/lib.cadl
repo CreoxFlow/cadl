@@ -1,0 +1,56 @@
+// cadl-ai v1.0.0 — Official CADL A* Pathfinding, Flow Fields, Steering & Behavior Trees Package
+
+import "c:../include/cadl_ai.h";
+
+extern fn cadl_ai_reset();
+extern fn cadl_ai_grid_create(w: i32, h: i32) -> i32;
+extern fn cadl_ai_grid_set_solid(g: i32, x: i32, y: i32, solid: i32);
+extern fn cadl_ai_astar_find(g: i32, sx: i32, sy: i32, gx: i32, gy: i32) -> i32;
+extern fn cadl_ai_path_len() -> i32;
+extern fn cadl_ai_path_x(idx: i32) -> i32;
+extern fn cadl_ai_path_y(idx: i32) -> i32;
+extern fn cadl_ai_flow_build(g: i32, gx: i32, gy: i32);
+extern fn cadl_ai_flow_dir_x(g: i32, x: i32, y: i32) -> f32;
+extern fn cadl_ai_flow_dir_y(g: i32, x: i32, y: i32) -> f32;
+extern fn cadl_ai_flow_dist(g: i32, x: i32, y: i32) -> i32;
+extern fn cadl_ai_steer_seek(px: f32, py: f32, vx: f32, vy: f32, tx: f32, ty: f32, max_spd: f32, max_force: f32);
+extern fn cadl_ai_steer_arrive(px: f32, py: f32, vx: f32, vy: f32, tx: f32, ty: f32, max_spd: f32, slow_radius: f32);
+extern fn cadl_ai_steer_fx() -> f32;
+extern fn cadl_ai_steer_fy() -> f32;
+extern fn cadl_ai_bt_create() -> i32;
+extern fn cadl_ai_bt_add_node(bt: i32, kind: i32, parent_idx: i32) -> i32;
+extern fn cadl_ai_bt_set_leaf(bt: i32, node_idx: i32, status: i32);
+extern fn cadl_ai_bt_tick(bt: i32) -> i32;
+
+pub fn ai_reset() { cadl_ai_reset(); }
+pub fn ai_grid_create(w: i32, h: i32) -> i32 { return cadl_ai_grid_create(w, h); }
+pub fn ai_grid_set_solid(g: i32, x: i32, y: i32, solid: bool) {
+    let s: i32 = 0; if solid { s = 1; }
+    cadl_ai_grid_set_solid(g, x, y, s);
+}
+pub fn ai_astar_find(g: i32, sx: i32, sy: i32, gx: i32, gy: i32) -> i32 {
+    return cadl_ai_astar_find(g, sx, sy, gx, gy);
+}
+pub fn ai_path_len() -> i32 { return cadl_ai_path_len(); }
+pub fn ai_path_x(idx: i32) -> i32 { return cadl_ai_path_x(idx); }
+pub fn ai_path_y(idx: i32) -> i32 { return cadl_ai_path_y(idx); }
+
+pub fn ai_flow_build(g: i32, gx: i32, gy: i32) { cadl_ai_flow_build(g, gx, gy); }
+pub fn ai_flow_dir(g: i32, x: i32, y: i32) -> vec2 {
+    return vec2(cadl_ai_flow_dir_x(g, x, y), cadl_ai_flow_dir_y(g, x, y));
+}
+pub fn ai_flow_dist(g: i32, x: i32, y: i32) -> i32 { return cadl_ai_flow_dist(g, x, y); }
+
+pub fn ai_steer_seek(pos: vec2, vel: vec2, target: vec2, max_spd: f32, max_force: f32) -> vec2 {
+    cadl_ai_steer_seek(pos.x, pos.y, vel.x, vel.y, target.x, target.y, max_spd, max_force);
+    return vec2(cadl_ai_steer_fx(), cadl_ai_steer_fy());
+}
+pub fn ai_steer_arrive(pos: vec2, vel: vec2, target: vec2, max_spd: f32, slow_radius: f32) -> vec2 {
+    cadl_ai_steer_arrive(pos.x, pos.y, vel.x, vel.y, target.x, target.y, max_spd, slow_radius);
+    return vec2(cadl_ai_steer_fx(), cadl_ai_steer_fy());
+}
+
+pub fn ai_bt_create() -> i32 { return cadl_ai_bt_create(); }
+pub fn ai_bt_add_node(bt: i32, kind: i32, parent_idx: i32) -> i32 { return cadl_ai_bt_add_node(bt, kind, parent_idx); }
+pub fn ai_bt_set_leaf(bt: i32, node_idx: i32, status: i32) { cadl_ai_bt_set_leaf(bt, node_idx, status); }
+pub fn ai_bt_tick(bt: i32) -> i32 { return cadl_ai_bt_tick(bt); }

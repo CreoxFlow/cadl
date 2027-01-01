@@ -1,0 +1,163 @@
+// CADL Game-Dev Batch 3 Integration Test
+// Verifies cadl-tilemap, cadl-noise, cadl-ai, and cadl-spatial end-to-end.
+
+import "../../packages/cadl-tilemap/src/lib.cadl";
+import "../../packages/cadl-noise/src/lib.cadl";
+import "../../packages/cadl-ai/src/lib.cadl";
+import "../../packages/cadl-spatial/src/lib.cadl";
+
+fn main() -> i32 {
+    let fdir = env_get("CADL_BATCH3_FIXTURES");
+
+    // ------------------------------------------------------------------------
+    // 1. cadl-tilemap: Tiled (.tmj) & LDtk (.ldtk) maps + greedy colliders + spawns
+    // ------------------------------------------------------------------------
+    tm_reset();
+    let tmj = tm_load_tiled(str_concat(fdir, "/dungeon.tmj"));
+    if tmj < 0 || tm_width(tmj) != 4 || tm_height(tmj) != 3 || tm_tile_size(tmj) != 16 {
+        println("FAIL: cadl-tilemap Tiled header mismatch");
+        return 11;
+    }
+    // Bottom row is 4 solid tiles -> greedy-merged into 1 wide collider (64x16)
+    if tm_collider_count(tmj) != 1 || !tm_is_solid(tmj, vec2(20.0, 36.0)) || tm_is_solid(tmj, vec2(20.0, 8.0)) {
+        println("FAIL: cadl-tilemap Tiled greedy collider mismatch");
+        return 12;
+    }
+    let crect = tm_collider_rect(tmj, 0);
+    if crect.z < 63.0 || crect.w < 15.0 || tm_spawn_count(tmj) != 2 {
+        println("FAIL: cadl-tilemap Tiled rect/spawns mismatch");
+        return 13;
+    }
+
+    let ldtk = tm_load_ldtk(str_concat(fdir, "/overworld.ldtk"));
+    if ldtk < 0 || tm_width(ldtk) != 4 || tm_height(ldtk) != 2 || tm_collider_count(ldtk) != 1 {
+        println("FAIL: cadl-tilemap LDtk load/collider mismatch");
+        return 14;
+    }
+    if tm_spawn_count(ldtk) != 1 {
+        println("FAIL: cadl-tilemap LDtk entity spawn mismatch");
+        return 15;
+    }
+    let sp0 = tm_spawn_pos(ldtk, 0);
+    if sp0.x < 31.0 || sp0.x > 33.0 || sp0.y < 15.0 || sp0.y > 17.0 {
+        println("FAIL: cadl-tilemap LDtk spawn coordinates mismatch");
+        return 16;
+    }
+    println("  [OK] cadl-tilemap (Tiled .tmj + LDtk .ldtk, greedy physics colliders, entity spawns)");
+
+    // ------------------------------------------------------------------------
+    // 2. cadl-noise: Perlin 2D/3D, Simplex 2D, Worley 2D, fBm, ridged & domain warp
+    // ------------------------------------------------------------------------
+    let p2a = noise_perlin2(vec2(1.37, 2.83), 42);
+    let p2b = noise_perlin2(vec2(1.37, 2.83), 42);
+    let p3 = noise_perlin3(vec3(0.7, 1.4, 2.1), 42);
+    let s2 = noise_simplex2(vec2(3.1, -1.7), 99);
+    let w2 = noise_worley2(vec2(2.4, 5.1), 7);
+    let fb = noise_fbm2(vec2(0.5, 0.5), 4, 2.0, 0.5, 1337);
+    let rg = noise_ridged2(vec2(0.5, 0.5), 4, 2.0, 0.5, 1337);
+    let wp = noise_warp2(vec2(1.2, 3.4), 1.5, 3, 1337);
+    if p2a != p2b || p2a < -1.5 || p2a > 1.5 || p3 < -1.5 || p3 > 1.5 {
+        println("FAIL: cadl-noise Perlin determinism/range failed");
+        return 21;
+    }
+    if s2 < -1.5 || s2 > 1.5 || w2 < 0.0 || w2 > 2.0 || rg < 0.0 || rg > 1.5 {
+        println("FAIL: cadl-noise Simplex/Worley/Ridged range failed");
+        return 22;
+    }
+    if fb < -1.5 || fb > 1.5 || wp < -1.5 || wp > 1.5 {
+        println("FAIL: cadl-noise fBm/warp range failed");
+        return 23;
+    }
+    println("  [OK] cadl-noise (Perlin 2D/3D, Simplex 2D, Worley 2D, fBm, ridged, domain warp)");
+
+    // ------------------------------------------------------------------------
+    // 3. cadl-ai: A* pathfinding, swarm flow field, steering & behavior tree
+    // ------------------------------------------------------------------------
+    ai_reset();
+    let grid = ai_grid_create(6, 5);
+    // Vertical wall at x=2, y=0..3 (opening at y=4)
+    ai_grid_set_solid(grid, 2, 0, true);
+    ai_grid_set_solid(grid, 2, 1, true);
+    ai_grid_set_solid(grid, 2, 2, true);
+    ai_grid_set_solid(grid, 2, 3, true);
+
+    let plen = ai_astar_find(grid, 0, 0, 4, 0);
+    if plen < 10 || ai_path_x(0) != 0 || ai_path_x(plen - 1) != 4 {
+        println("FAIL: cadl-ai A* failed to route around wall");
+        return 31;
+    }
+
+    ai_flow_build(grid, 4, 0);
+    let flow_dir = ai_flow_dir(grid, 0, 0);
+    let fdist = ai_flow_dist(grid, 0, 0);
+    if fdist != plen - 1 || (flow_dir.x == 0.0 && flow_dir.y == 0.0) {
+        println("FAIL: cadl-ai flow field distance/gradient mismatch");
+        return 32;
+    }
+
+    let sf = ai_steer_seek(vec2(0.0, 0.0), vec2(0.0, 0.0), vec2(10.0, 0.0), 5.0, 2.0);
+    if sf.x < 1.9 || sf.x > 2.1 {
+        println("FAIL: cadl-ai steer_seek force clamp mismatch");
+        return 33;
+    }
+
+    // Behavior Tree: Root SELECTOR -> [ LEAF(fail), SEQUENCE(LEAF(ok), INVERTER(LEAF(fail))) ] => SUCCESS(1)
+    let bt = ai_bt_create();
+    let root = ai_bt_add_node(bt, 2, -1);
+    let l1 = ai_bt_add_node(bt, 0, root);
+    let seq = ai_bt_add_node(bt, 1, root);
+    let l2 = ai_bt_add_node(bt, 0, seq);
+    let inv = ai_bt_add_node(bt, 3, seq);
+    let l3 = ai_bt_add_node(bt, 0, inv);
+    ai_bt_set_leaf(bt, l1, 0);
+    ai_bt_set_leaf(bt, l2, 1);
+    ai_bt_set_leaf(bt, l3, 0);
+    if ai_bt_tick(bt) != 1 {
+        println("FAIL: cadl-ai behavior tree tick mismatch");
+        return 34;
+    }
+    println("  [OK] cadl-ai (A* pathfinding, O(1) swarm flow field, steering, behavior tree)");
+
+    // ------------------------------------------------------------------------
+    // 4. cadl-spatial: 2D spatial hash, 2D quadtree, 3D BVH sphere + raycast
+    // ------------------------------------------------------------------------
+    sp_reset();
+    sp_hash_init(5.0);
+    sp_hash_insert(101, vec2(2.0, 2.0));
+    sp_hash_insert(102, vec2(5.0, 3.0));
+    sp_hash_insert(103, vec2(50.0, 50.0));
+    let hhits = sp_hash_query_radius(vec2(0.0, 0.0), 10.0);
+    if hhits != 2 {
+        println("FAIL: cadl-spatial hash radius query mismatch");
+        return 41;
+    }
+
+    sp_qt_init(vec2(-100.0, -100.0), vec2(100.0, 100.0));
+    let qi: i32 = 0;
+    while qi < 20 {
+        sp_qt_insert(200 + qi, vec2((qi * 3) as f32, (qi * 2) as f32));
+        qi = qi + 1;
+    }
+    let qhits = sp_qt_query_aabb(vec2(0.0, 0.0), vec2(10.0, 10.0));
+    if qhits != 4 {
+        println("FAIL: cadl-spatial quadtree AABB query mismatch");
+        return 42;
+    }
+
+    sp_bvh_clear();
+    sp_bvh_add_aabb(301, vec3(-1.0, -1.0, -6.0), vec3(1.0, 1.0, -4.0));
+    sp_bvh_add_aabb(302, vec3(-1.0, -1.0, -12.0), vec3(1.0, 1.0, -10.0));
+    sp_bvh_add_aabb(303, vec3(20.0, 20.0, 20.0), vec3(22.0, 22.0, 22.0));
+    sp_bvh_build();
+    let bhits = sp_bvh_query_sphere(vec3(0.0, 0.0, -5.0), 2.0);
+    let rhit = sp_bvh_raycast(vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), 50.0);
+    let rdist = sp_bvh_ray_hit_dist();
+    if bhits != 1 || rhit != 301 || rdist < 3.9 || rdist > 4.1 {
+        println("FAIL: cadl-spatial 3D BVH sphere/raycast mismatch");
+        return 43;
+    }
+    println("  [OK] cadl-spatial (2D spatial hash, 2D quadtree, 3D BVH sphere + raycast)");
+
+    println("[Game-Dev Batch 3] ALL 4 PACKAGES VERIFIED!");
+    return 0;
+}

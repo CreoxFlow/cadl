@@ -1,0 +1,25 @@
+// cadl-noise v1.0.0 — Official CADL Procedural Noise Package
+
+import "c:../include/cadl_noise.h";
+
+extern fn cadl_noise_perlin2(x: f32, y: f32, seed: i32) -> f32;
+extern fn cadl_noise_perlin3(x: f32, y: f32, z: f32, seed: i32) -> f32;
+extern fn cadl_noise_simplex2(x: f32, y: f32, seed: i32) -> f32;
+extern fn cadl_noise_worley2(x: f32, y: f32, seed: i32) -> f32;
+extern fn cadl_noise_fbm2(x: f32, y: f32, octaves: i32, lacunarity: f32, gain: f32, seed: i32) -> f32;
+extern fn cadl_noise_ridged2(x: f32, y: f32, octaves: i32, lacunarity: f32, gain: f32, seed: i32) -> f32;
+extern fn cadl_noise_warp2(x: f32, y: f32, warp_amp: f32, octaves: i32, seed: i32) -> f32;
+
+pub fn noise_perlin2(p: vec2, seed: i32) -> f32 { return cadl_noise_perlin2(p.x, p.y, seed); }
+pub fn noise_perlin3(p: vec3, seed: i32) -> f32 { return cadl_noise_perlin3(p.x, p.y, p.z, seed); }
+pub fn noise_simplex2(p: vec2, seed: i32) -> f32 { return cadl_noise_simplex2(p.x, p.y, seed); }
+pub fn noise_worley2(p: vec2, seed: i32) -> f32 { return cadl_noise_worley2(p.x, p.y, seed); }
+pub fn noise_fbm2(p: vec2, octaves: i32, lacunarity: f32, gain: f32, seed: i32) -> f32 {
+    return cadl_noise_fbm2(p.x, p.y, octaves, lacunarity, gain, seed);
+}
+pub fn noise_ridged2(p: vec2, octaves: i32, lacunarity: f32, gain: f32, seed: i32) -> f32 {
+    return cadl_noise_ridged2(p.x, p.y, octaves, lacunarity, gain, seed);
+}
+pub fn noise_warp2(p: vec2, warp_amp: f32, octaves: i32, seed: i32) -> f32 {
+    return cadl_noise_warp2(p.x, p.y, warp_amp, octaves, seed);
+}

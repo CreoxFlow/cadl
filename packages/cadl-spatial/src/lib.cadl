@@ -1,0 +1,50 @@
+// cadl-spatial v1.0.0 — Official CADL Spatial Hash Grid, Quadtree & 3D BVH Package
+
+import "c:../include/cadl_spatial.h";
+
+extern fn cadl_sp_reset();
+extern fn cadl_sp_hash_init(cell_size: f32);
+extern fn cadl_sp_hash_clear();
+extern fn cadl_sp_hash_insert(entity_id: i32, x: f32, y: f32);
+extern fn cadl_sp_hash_query_radius(cx: f32, cy: f32, radius: f32) -> i32;
+extern fn cadl_sp_qt_init(min_x: f32, min_y: f32, max_x: f32, max_y: f32);
+extern fn cadl_sp_qt_insert(entity_id: i32, x: f32, y: f32);
+extern fn cadl_sp_qt_query_aabb(min_x: f32, min_y: f32, max_x: f32, max_y: f32) -> i32;
+extern fn cadl_sp_bvh_clear();
+extern fn cadl_sp_bvh_add_aabb(entity_id: i32, min_x: f32, min_y: f32, min_z: f32, max_x: f32, max_y: f32, max_z: f32);
+extern fn cadl_sp_bvh_build();
+extern fn cadl_sp_bvh_query_sphere(cx: f32, cy: f32, cz: f32, radius: f32) -> i32;
+extern fn cadl_sp_bvh_raycast(ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, max_dist: f32) -> i32;
+extern fn cadl_sp_bvh_ray_hit_dist() -> f32;
+extern fn cadl_sp_hit_count() -> i32;
+extern fn cadl_sp_hit_id(idx: i32) -> i32;
+
+pub fn sp_reset() { cadl_sp_reset(); }
+pub fn sp_hash_init(cell_size: f32) { cadl_sp_hash_init(cell_size); }
+pub fn sp_hash_clear() { cadl_sp_hash_clear(); }
+pub fn sp_hash_insert(entity_id: i32, pos: vec2) { cadl_sp_hash_insert(entity_id, pos.x, pos.y); }
+pub fn sp_hash_query_radius(center: vec2, radius: f32) -> i32 {
+    return cadl_sp_hash_query_radius(center.x, center.y, radius);
+}
+
+pub fn sp_qt_init(min_p: vec2, max_p: vec2) { cadl_sp_qt_init(min_p.x, min_p.y, max_p.x, max_p.y); }
+pub fn sp_qt_insert(entity_id: i32, pos: vec2) { cadl_sp_qt_insert(entity_id, pos.x, pos.y); }
+pub fn sp_qt_query_aabb(min_p: vec2, max_p: vec2) -> i32 {
+    return cadl_sp_qt_query_aabb(min_p.x, min_p.y, max_p.x, max_p.y);
+}
+
+pub fn sp_bvh_clear() { cadl_sp_bvh_clear(); }
+pub fn sp_bvh_add_aabb(entity_id: i32, min_p: vec3, max_p: vec3) {
+    cadl_sp_bvh_add_aabb(entity_id, min_p.x, min_p.y, min_p.z, max_p.x, max_p.y, max_p.z);
+}
+pub fn sp_bvh_build() { cadl_sp_bvh_build(); }
+pub fn sp_bvh_query_sphere(center: vec3, radius: f32) -> i32 {
+    return cadl_sp_bvh_query_sphere(center.x, center.y, center.z, radius);
+}
+pub fn sp_bvh_raycast(origin: vec3, dir: vec3, max_dist: f32) -> i32 {
+    return cadl_sp_bvh_raycast(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, max_dist);
+}
+pub fn sp_bvh_ray_hit_dist() -> f32 { return cadl_sp_bvh_ray_hit_dist(); }
+
+pub fn sp_hit_count() -> i32 { return cadl_sp_hit_count(); }
+pub fn sp_hit_id(idx: i32) -> i32 { return cadl_sp_hit_id(idx); }

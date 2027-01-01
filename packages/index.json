@@ -92,6 +92,34 @@
       "tag": "v16.0.0",
       "subdir": "packages/cadl-debug",
       "description": "Toggleable F3 debug overlay with 3D wireframe gizmos, live variable sliders, FPS/frame-time graph, and dev console"
+    },
+    "cadl-tilemap": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-tilemap",
+      "description": "Direct Tiled (.tmj) and LDtk (.ldtk) map loader with greedy collision boxes and entity spawn extraction"
+    },
+    "cadl-noise": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-noise",
+      "description": "Perlin 2D/3D, Simplex 2D, Worley/Voronoi cellular noise, fBm, ridged, and domain-warped noise"
+    },
+    "cadl-ai": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-ai",
+      "description": "A* grid pathfinding, O(1) swarm flow fields, steering/boids helpers, and lightweight behavior trees"
+    },
+    "cadl-spatial": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-spatial",
+      "description": "2D spatial hash grids, 2D quadtrees, and 3D BVH broadphase for instant radius, AABB, and raycast queries"
     }
   }
 }

@@ -1,0 +1,5 @@
+[package]
+name = "cadl-ai"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "A* grid pathfinding, O(1) swarm flow fields, steering/boids helpers, and lightweight behavior trees"

@@ -1,0 +1,5 @@
+[package]
+name = "cadl-tilemap"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Direct loader for Tiled (.tmj) and LDtk (.ldtk) maps with auto-generated greedy collision boxes for cadl-physics and entity spawn points"

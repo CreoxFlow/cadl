@@ -1,0 +1,5 @@
+[package]
+name = "cadl-noise"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Perlin 2D/3D, Simplex 2D, Worley/Voronoi cellular noise, fBm, ridged multifractal, and domain-warped noise for procedural worlds"

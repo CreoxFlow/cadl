@@ -1,0 +1,38 @@
+// cadl-tilemap v1.0.0 — Official CADL Tiled (.tmj) & LDtk (.ldtk) Map Loader Package
+
+import "c:../include/cadl_tilemap.h";
+
+extern fn cadl_tm_reset();
+extern fn cadl_tm_load_tiled_json(path: str) -> i32;
+extern fn cadl_tm_load_ldtk_json(path: str) -> i32;
+extern fn cadl_tm_width(map: i32) -> i32;
+extern fn cadl_tm_height(map: i32) -> i32;
+extern fn cadl_tm_tile_size(map: i32) -> i32;
+extern fn cadl_tm_tile_at(map: i32, tx: i32, ty: i32) -> i32;
+extern fn cadl_tm_is_solid_world(map: i32, wx: f32, wy: f32) -> i32;
+extern fn cadl_tm_collider_count(map: i32) -> i32;
+extern fn cadl_tm_collider_x(map: i32, idx: i32) -> f32;
+extern fn cadl_tm_collider_y(map: i32, idx: i32) -> f32;
+extern fn cadl_tm_collider_w(map: i32, idx: i32) -> f32;
+extern fn cadl_tm_collider_h(map: i32, idx: i32) -> f32;
+extern fn cadl_tm_spawn_count(map: i32) -> i32;
+extern fn cadl_tm_spawn_name(map: i32, idx: i32) -> str;
+extern fn cadl_tm_spawn_x(map: i32, idx: i32) -> f32;
+extern fn cadl_tm_spawn_y(map: i32, idx: i32) -> f32;
+
+pub fn tm_reset() { cadl_tm_reset(); }
+pub fn tm_load_tiled(path: str) -> i32 { return cadl_tm_load_tiled_json(path); }
+pub fn tm_load_ldtk(path: str) -> i32 { return cadl_tm_load_ldtk_json(path); }
+pub fn tm_width(map: i32) -> i32 { return cadl_tm_width(map); }
+pub fn tm_height(map: i32) -> i32 { return cadl_tm_height(map); }
+pub fn tm_tile_size(map: i32) -> i32 { return cadl_tm_tile_size(map); }
+pub fn tm_tile_at(map: i32, tx: i32, ty: i32) -> i32 { return cadl_tm_tile_at(map, tx, ty); }
+pub fn tm_is_solid(map: i32, pos: vec2) -> bool { return cadl_tm_is_solid_world(map, pos.x, pos.y) != 0; }
+pub fn tm_collider_count(map: i32) -> i32 { return cadl_tm_collider_count(map); }
+pub fn tm_collider_rect(map: i32, idx: i32) -> vec4 {
+    return vec4(cadl_tm_collider_x(map, idx), cadl_tm_collider_y(map, idx),
+                cadl_tm_collider_w(map, idx), cadl_tm_collider_h(map, idx));
+}
+pub fn tm_spawn_count(map: i32) -> i32 { return cadl_tm_spawn_count(map); }
+pub fn tm_spawn_name(map: i32, idx: i32) -> str { return cadl_tm_spawn_name(map, idx); }
+pub fn tm_spawn_pos(map: i32, idx: i32) -> vec2 { return vec2(cadl_tm_spawn_x(map, idx), cadl_tm_spawn_y(map, idx)); }
