@@ -1,0 +1,166 @@
+// CADL Game-Dev Batch 4 Integration Test
+// Verifies cadl-dialogue, cadl-synth, cadl-pack, and cadl-achievements end-to-end.
+
+import "../../packages/cadl-dialogue/src/lib.cadl";
+import "../../packages/cadl-synth/src/lib.cadl";
+import "../../packages/cadl-pack/src/lib.cadl";
+import "../../packages/cadl-achievements/src/lib.cadl";
+
+fn main() -> i32 {
+    let tmp = env_get("CADL_BATCH4_TMP");
+
+    // ------------------------------------------------------------------------
+    // 1. cadl-dialogue: localization, branching choices, flags & typewriter
+    // ------------------------------------------------------------------------
+    dlg_reset();
+    dlg_loc_set("en", "greet", "Welcome, traveler!");
+    dlg_loc_set("jp", "greet", "Yokoso, tabibito!");
+    dlg_loc_set("en", "ask_quest", "Accept the dragon quest");
+    dlg_loc_set("en", "secret_opt", "Use royal seal");
+    dlg_loc_set("en", "quest_ok", "Safe travels!");
+
+    let n0 = dlg_add_node("Elder", "greet");
+    let n1 = dlg_add_node("Elder", "quest_ok");
+    dlg_add_choice(n0, "ask_quest", n1, "", "dragon_quest_active");
+    dlg_add_choice(n0, "secret_opt", n1, "has_royal_seal", "");
+
+    dlg_start(n0);
+    // Secret choice gated until flag is set
+    if dlg_choice_count() != 1 {
+        println("FAIL: cadl-dialogue flag-gated choice count mismatch");
+        return 11;
+    }
+    // Typewriter reveal at 10 chars/sec for 0.7s => 7 chars ("Welcome")
+    dlg_type_update(0.7, 10.0);
+    if dlg_type_done() || str_len(dlg_visible_text()) != 7 {
+        println("FAIL: cadl-dialogue typewriter reveal mismatch");
+        return 12;
+    }
+    dlg_type_skip();
+    if !dlg_type_done() || str_len(dlg_visible_text()) != 18 {
+        println("FAIL: cadl-dialogue typewriter skip mismatch");
+        return 13;
+    }
+    // Switch locale to "jp" and verify localized lookup
+    dlg_loc_use("jp");
+    if str_len(dlg_full_text()) != 17 {
+        println("FAIL: cadl-dialogue locale switch mismatch");
+        return 14;
+    }
+    // Set royal seal flag -> now 2 choices visible; pick choice 0 -> sets dragon_quest_active
+    dlg_set_flag("has_royal_seal", 1);
+    if dlg_choice_count() != 2 {
+        println("FAIL: cadl-dialogue unlocked choice count mismatch");
+        return 15;
+    }
+    let next_n = dlg_choose(0);
+    if next_n != n1 || dlg_get_flag("dragon_quest_active") != 1 {
+        println("FAIL: cadl-dialogue choice transition/flag set failed");
+        return 16;
+    }
+    println("  [OK] cadl-dialogue (branching graph, en/jp localization, typewriter, quest flags)");
+
+    // ------------------------------------------------------------------------
+    // 2. cadl-synth: procedural DSP SFX (laser, footstep, explosion) + WAV export
+    // ------------------------------------------------------------------------
+    synth_seed(1337);
+    let n_las = synth_gen_laser(880.0, 0.1);
+    if n_las < 5000 || synth_peak_amp() < 0.2 || synth_rms_amp() <= 0.01 {
+        println("FAIL: cadl-synth laser DSP output invalid");
+        return 21;
+    }
+    let wav_path = str_concat(tmp, "/laser.wav");
+    if !synth_write_wav(wav_path) {
+        println("FAIL: cadl-synth WAV export failed");
+        return 22;
+    }
+    let n_step = synth_gen_footstep(0.15);
+    let n_exp = synth_gen_explosion(0.35);
+    if n_step < 2000 || n_exp < 14000 {
+        println("FAIL: cadl-synth footstep/explosion sample counts invalid");
+        return 23;
+    }
+    println("  [OK] cadl-synth (oscillators, ADSR, LPF, laser/footstep/explosion presets, WAV export)");
+
+    // ------------------------------------------------------------------------
+    // 3. cadl-pack: compressed + XOR-encrypted .pak VFS bundler & checksum guard
+    // ------------------------------------------------------------------------
+    let pak_path = str_concat(tmp, "/game_assets.pak");
+    pak_build_begin();
+    pak_build_add_text("config/game.cfg", "title=SunlitMeadow\nversion=16.0.0\n");
+    pak_build_add_text("maps/rle_test.txt", "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    pak_build_add_file("sfx/laser.wav", wav_path);
+    if !pak_build_write(pak_path, true, 987654321) {
+        println("FAIL: cadl-pack write archive failed");
+        return 31;
+    }
+
+    // Wrong XOR key must fail checksum verification!
+    if pak_mount(pak_path, 111111111) {
+        println("FAIL: cadl-pack mounted with wrong encryption key");
+        return 32;
+    }
+    // Correct XOR key mounts cleanly and verifies all 3 assets
+    if !pak_mount(pak_path, 987654321) || pak_entry_count() != 3 {
+        println("FAIL: cadl-pack mount with valid key failed");
+        return 33;
+    }
+    if !pak_exists("config/game.cfg") || !pak_exists("sfx/laser.wav") || pak_entry_size("sfx/laser.wav") < 10000 {
+        println("FAIL: cadl-pack VFS lookup/size mismatch");
+        return 34;
+    }
+    let cfg_txt = pak_read_text("maps/rle_test.txt");
+    if str_len(cfg_txt) != 40 {
+        println("FAIL: cadl-pack RLE round-trip text length mismatch");
+        return 35;
+    }
+    pak_unmount();
+    println("  [OK] cadl-pack (RLE + XOR encrypted .pak VFS, wrong-key rejection, WAV bundling)");
+
+    // ------------------------------------------------------------------------
+    // 4. cadl-achievements: stats, auto-unlocks, sorted leaderboard & JSON save
+    // ------------------------------------------------------------------------
+    ach_reset();
+    ach_define("first_blood", "First Victory", "kills", 1);
+    ach_define("slayer_10", "Monster Slayer", "kills", 10);
+    ach_inc_stat("kills", 5);
+    if !ach_unlocked("first_blood") || ach_unlocked("slayer_10") {
+        println("FAIL: cadl-achievements threshold unlock mismatch");
+        return 41;
+    }
+    let prog = ach_progress("slayer_10");
+    if prog < 0.49 || prog > 0.51 {
+        println("FAIL: cadl-achievements progress ratio mismatch");
+        return 42;
+    }
+    ach_inc_stat("kills", 5);
+    if !ach_unlocked("slayer_10") || ach_unlocked_count() != 2 {
+        println("FAIL: cadl-achievements auto-unlock at threshold failed");
+        return 43;
+    }
+
+    lb_submit("speedrun", "Alex", 1420);
+    lb_submit("speedrun", "Lester", 2890);
+    lb_submit("speedrun", "Mira", 2150);
+    if lb_count("speedrun") != 3 || lb_rank_score("speedrun", 0) != 2890 || lb_rank_score("speedrun", 2) != 1420 {
+        println("FAIL: cadl-achievements leaderboard sorting mismatch");
+        return 44;
+    }
+
+    let ach_path = str_concat(tmp, "/profile_ach.json");
+    if !ach_save_json(ach_path) {
+        println("FAIL: cadl-achievements JSON save failed");
+        return 45;
+    }
+    ach_reset();
+    ach_define("first_blood", "First Victory", "kills", 1);
+    ach_define("slayer_10", "Monster Slayer", "kills", 10);
+    if !ach_load_json(ach_path) || ach_get_stat("kills") != 10 || !ach_unlocked("slayer_10") {
+        println("FAIL: cadl-achievements JSON reload failed");
+        return 46;
+    }
+    println("  [OK] cadl-achievements (stats, auto-unlocks, progress, sorted leaderboard, JSON save)");
+
+    println("[Game-Dev Batch 4] ALL 4 PACKAGES VERIFIED!");
+    return 0;
+}

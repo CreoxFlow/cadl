@@ -1,0 +1,28 @@
+// cadl-pack v1.0.0 — Official CADL Virtual Filesystem & .pak Asset Bundler Package
+
+import "c:../include/cadl_pack.h";
+
+extern fn cadl_pak_build_begin();
+extern fn cadl_pak_build_add_text(vpath: str, text: str) -> i32;
+extern fn cadl_pak_build_add_file(vpath: str, disk_path: str) -> i32;
+extern fn cadl_pak_build_write(pak_path: str, compress: i32, xor_key: i32) -> i32;
+extern fn cadl_pak_mount(pak_path: str, xor_key: i32) -> i32;
+extern fn cadl_pak_unmount();
+extern fn cadl_pak_entry_count() -> i32;
+extern fn cadl_pak_exists(vpath: str) -> i32;
+extern fn cadl_pak_entry_size(vpath: str) -> i32;
+extern fn cadl_pak_read_text(vpath: str) -> str;
+
+pub fn pak_build_begin() { cadl_pak_build_begin(); }
+pub fn pak_build_add_text(vpath: str, text: str) -> bool { return cadl_pak_build_add_text(vpath, text) != 0; }
+pub fn pak_build_add_file(vpath: str, disk_path: str) -> bool { return cadl_pak_build_add_file(vpath, disk_path) != 0; }
+pub fn pak_build_write(pak_path: str, compress: bool, xor_key: i32) -> bool {
+    let c: i32 = 0; if compress { c = 1; }
+    return cadl_pak_build_write(pak_path, c, xor_key) != 0;
+}
+pub fn pak_mount(pak_path: str, xor_key: i32) -> bool { return cadl_pak_mount(pak_path, xor_key) != 0; }
+pub fn pak_unmount() { cadl_pak_unmount(); }
+pub fn pak_entry_count() -> i32 { return cadl_pak_entry_count(); }
+pub fn pak_exists(vpath: str) -> bool { return cadl_pak_exists(vpath) != 0; }
+pub fn pak_entry_size(vpath: str) -> i32 { return cadl_pak_entry_size(vpath); }
+pub fn pak_read_text(vpath: str) -> str { return cadl_pak_read_text(vpath); }

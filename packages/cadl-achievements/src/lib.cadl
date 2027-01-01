@@ -1,0 +1,39 @@
+// cadl-achievements v1.0.0 — Official CADL Achievements, Stats & Leaderboards Package
+
+import "c:../include/cadl_achievements.h";
+
+extern fn cadl_ach_reset();
+extern fn cadl_ach_define(id: str, title: str, stat_name: str, threshold: i32) -> i32;
+extern fn cadl_ach_set_stat(stat_name: str, val: i32);
+extern fn cadl_ach_inc_stat(stat_name: str, delta: i32);
+extern fn cadl_ach_get_stat(stat_name: str) -> i32;
+extern fn cadl_ach_unlock(id: str) -> i32;
+extern fn cadl_ach_unlocked(id: str) -> i32;
+extern fn cadl_ach_progress(id: str) -> f32;
+extern fn cadl_ach_unlocked_count() -> i32;
+extern fn cadl_lb_submit(board: str, player: str, score: i32) -> i32;
+extern fn cadl_lb_count(board: str) -> i32;
+extern fn cadl_lb_rank_player(board: str, rank_idx: i32) -> str;
+extern fn cadl_lb_rank_score(board: str, rank_idx: i32) -> i32;
+extern fn cadl_ach_save_json(path: str) -> i32;
+extern fn cadl_ach_load_json(path: str) -> i32;
+
+pub fn ach_reset() { cadl_ach_reset(); }
+pub fn ach_define(id: str, title: str, stat_name: str, threshold: i32) -> i32 {
+    return cadl_ach_define(id, title, stat_name, threshold);
+}
+pub fn ach_set_stat(stat_name: str, val: i32) { cadl_ach_set_stat(stat_name, val); }
+pub fn ach_inc_stat(stat_name: str, delta: i32) { cadl_ach_inc_stat(stat_name, delta); }
+pub fn ach_get_stat(stat_name: str) -> i32 { return cadl_ach_get_stat(stat_name); }
+pub fn ach_unlock(id: str) -> bool { return cadl_ach_unlock(id) != 0; }
+pub fn ach_unlocked(id: str) -> bool { return cadl_ach_unlocked(id) != 0; }
+pub fn ach_progress(id: str) -> f32 { return cadl_ach_progress(id); }
+pub fn ach_unlocked_count() -> i32 { return cadl_ach_unlocked_count(); }
+
+pub fn lb_submit(board: str, player: str, score: i32) -> bool { return cadl_lb_submit(board, player, score) != 0; }
+pub fn lb_count(board: str) -> i32 { return cadl_lb_count(board); }
+pub fn lb_rank_player(board: str, rank_idx: i32) -> str { return cadl_lb_rank_player(board, rank_idx); }
+pub fn lb_rank_score(board: str, rank_idx: i32) -> i32 { return cadl_lb_rank_score(board, rank_idx); }
+
+pub fn ach_save_json(path: str) -> bool { return cadl_ach_save_json(path) != 0; }
+pub fn ach_load_json(path: str) -> bool { return cadl_ach_load_json(path) != 0; }

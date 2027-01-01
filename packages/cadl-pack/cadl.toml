@@ -1,0 +1,5 @@
+[package]
+name = "cadl-pack"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Virtual filesystem and .pak asset bundler with RLE compression, XOR stream encryption, and FNV-1a integrity checksums"

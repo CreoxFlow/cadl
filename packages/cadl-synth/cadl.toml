@@ -1,0 +1,5 @@
+[package]
+name = "cadl-synth"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Real-time procedural SFX & retro audio DSP (oscillators, ADSR, low-pass filter, pitch-jittered presets) exporting WAV for cadl-assets"

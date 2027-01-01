@@ -120,6 +120,34 @@
       "tag": "v16.0.0",
       "subdir": "packages/cadl-spatial",
       "description": "2D spatial hash grids, 2D quadtrees, and 3D BVH broadphase for instant radius, AABB, and raycast queries"
+    },
+    "cadl-dialogue": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-dialogue",
+      "description": "Branching dialogue trees, multi-locale string tables, typewriter text timing, and quest/world flag tracking"
+    },
+    "cadl-synth": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-synth",
+      "description": "Real-time procedural SFX & retro audio DSP (oscillators, ADSR, LPF, pitch-jitter presets) exporting WAV for cadl-assets"
+    },
+    "cadl-pack": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-pack",
+      "description": "Virtual filesystem and .pak asset bundler with RLE compression, XOR encryption, and FNV-1a checksums"
+    },
+    "cadl-achievements": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v16.0.0",
+      "subdir": "packages/cadl-achievements",
+      "description": "Local achievement/stats tracker and sorted leaderboard JSON store with a Steamworks/itch.io C ABI seam"
     }
   }
 }

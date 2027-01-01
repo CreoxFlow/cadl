@@ -1,0 +1,45 @@
+// cadl-dialogue v1.0.0 — Official CADL Branching Dialogue, Localization & Quest Flags Package
+
+import "c:../include/cadl_dialogue.h";
+
+extern fn cadl_dlg_reset();
+extern fn cadl_dlg_loc_set(locale: str, key: str, text: str);
+extern fn cadl_dlg_loc_use(locale: str);
+extern fn cadl_dlg_loc_get(key: str) -> str;
+extern fn cadl_dlg_set_flag(name: str, val: i32);
+extern fn cadl_dlg_get_flag(name: str) -> i32;
+extern fn cadl_dlg_add_node(speaker: str, text_key: str) -> i32;
+extern fn cadl_dlg_add_choice(from_node: i32, label_key: str, next_node: i32, req_flag: str, set_flag: str) -> i32;
+extern fn cadl_dlg_start(node_id: i32);
+extern fn cadl_dlg_current_node() -> i32;
+extern fn cadl_dlg_speaker() -> str;
+extern fn cadl_dlg_full_text() -> str;
+extern fn cadl_dlg_choice_count() -> i32;
+extern fn cadl_dlg_choice_label(visible_idx: i32) -> str;
+extern fn cadl_dlg_choose(visible_idx: i32) -> i32;
+extern fn cadl_dlg_type_update(dt: f32, chars_per_sec: f32);
+extern fn cadl_dlg_type_skip();
+extern fn cadl_dlg_type_done() -> i32;
+extern fn cadl_dlg_visible_text() -> str;
+
+pub fn dlg_reset() { cadl_dlg_reset(); }
+pub fn dlg_loc_set(locale: str, key: str, text: str) { cadl_dlg_loc_set(locale, key, text); }
+pub fn dlg_loc_use(locale: str) { cadl_dlg_loc_use(locale); }
+pub fn dlg_loc_get(key: str) -> str { return cadl_dlg_loc_get(key); }
+pub fn dlg_set_flag(name: str, val: i32) { cadl_dlg_set_flag(name, val); }
+pub fn dlg_get_flag(name: str) -> i32 { return cadl_dlg_get_flag(name); }
+pub fn dlg_add_node(speaker: str, text_key: str) -> i32 { return cadl_dlg_add_node(speaker, text_key); }
+pub fn dlg_add_choice(from_node: i32, label_key: str, next_node: i32, req_flag: str, set_flag: str) -> i32 {
+    return cadl_dlg_add_choice(from_node, label_key, next_node, req_flag, set_flag);
+}
+pub fn dlg_start(node_id: i32) { cadl_dlg_start(node_id); }
+pub fn dlg_current_node() -> i32 { return cadl_dlg_current_node(); }
+pub fn dlg_speaker() -> str { return cadl_dlg_speaker(); }
+pub fn dlg_full_text() -> str { return cadl_dlg_full_text(); }
+pub fn dlg_choice_count() -> i32 { return cadl_dlg_choice_count(); }
+pub fn dlg_choice_label(idx: i32) -> str { return cadl_dlg_choice_label(idx); }
+pub fn dlg_choose(idx: i32) -> i32 { return cadl_dlg_choose(idx); }
+pub fn dlg_type_update(dt: f32, chars_per_sec: f32) { cadl_dlg_type_update(dt, chars_per_sec); }
+pub fn dlg_type_skip() { cadl_dlg_type_skip(); }
+pub fn dlg_type_done() -> bool { return cadl_dlg_type_done() != 0; }
+pub fn dlg_visible_text() -> str { return cadl_dlg_visible_text(); }

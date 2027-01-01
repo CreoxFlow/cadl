@@ -1,0 +1,5 @@
+[package]
+name = "cadl-dialogue"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Branching dialogue trees, localization string tables (en, jp, etc.), typewriter text timing, and quest/flag state tracking"

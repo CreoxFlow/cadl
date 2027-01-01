@@ -1,0 +1,25 @@
+// cadl-synth v1.0.0 — Official CADL Procedural SFX & Audio DSP Package
+
+import "c:../include/cadl_synth.h";
+
+extern fn cadl_synth_seed(seed: i32);
+extern fn cadl_synth_gen_tone(wave: i32, freq_start: f32, freq_end: f32, duration_sec: f32, attack: f32, decay: f32, lpf_cutoff: f32, gain: f32) -> i32;
+extern fn cadl_synth_gen_laser(base_freq: f32, jitter: f32) -> i32;
+extern fn cadl_synth_gen_footstep(jitter: f32) -> i32;
+extern fn cadl_synth_gen_explosion(duration_sec: f32) -> i32;
+extern fn cadl_synth_sample_count() -> i32;
+extern fn cadl_synth_peak_amp() -> f32;
+extern fn cadl_synth_rms_amp() -> f32;
+extern fn cadl_synth_write_wav(path: str) -> i32;
+
+pub fn synth_seed(seed: i32) { cadl_synth_seed(seed); }
+pub fn synth_gen_tone(wave: i32, freq_start: f32, freq_end: f32, dur: f32, attack: f32, decay: f32, cutoff: f32, gain: f32) -> i32 {
+    return cadl_synth_gen_tone(wave, freq_start, freq_end, dur, attack, decay, cutoff, gain);
+}
+pub fn synth_gen_laser(base_freq: f32, jitter: f32) -> i32 { return cadl_synth_gen_laser(base_freq, jitter); }
+pub fn synth_gen_footstep(jitter: f32) -> i32 { return cadl_synth_gen_footstep(jitter); }
+pub fn synth_gen_explosion(duration_sec: f32) -> i32 { return cadl_synth_gen_explosion(duration_sec); }
+pub fn synth_sample_count() -> i32 { return cadl_synth_sample_count(); }
+pub fn synth_peak_amp() -> f32 { return cadl_synth_peak_amp(); }
+pub fn synth_rms_amp() -> f32 { return cadl_synth_rms_amp(); }
+pub fn synth_write_wav(path: str) -> bool { return cadl_synth_write_wav(path) != 0; }

@@ -1,0 +1,5 @@
+[package]
+name = "cadl-achievements"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Local achievement and player stats tracker plus sorted leaderboard JSON store with a Steamworks/itch.io-compatible C ABI seam"
