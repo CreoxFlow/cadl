@@ -9,6 +9,122 @@ fn vec_elem_type(t: str) -> str {
     return str_slice(t, 4, str_len(t) - 1);
 }
 
+
+fn is_vec_math_type(t: str) -> bool {
+    return str_eq(t, "vec2") || str_eq(t, "vec3") || str_eq(t, "vec4") || str_eq(t, "quat");
+}
+
+fn is_math_type(t: str) -> bool {
+    return is_vec_math_type(t) || str_eq(t, "mat4");
+}
+
+fn math_vec_dim(t: str) -> i32 {
+    if str_eq(t, "vec2") { return 2; }
+    if str_eq(t, "vec3") { return 3; }
+    if str_eq(t, "vec4") || str_eq(t, "quat") { return 4; }
+    return 0;
+}
+
+fn swizzle_comp_idx(ch: i32) -> i32 {
+    if ch == 120 || ch == 114 { return 0; }
+    if ch == 121 || ch == 103 { return 1; }
+    if ch == 122 || ch == 98  { return 2; }
+    if ch == 119 || ch == 97  { return 3; }
+    return -1;
+}
+
+fn tc_swizzle_type(vt: str, swiz: str) -> str {
+    let dim = math_vec_dim(vt);
+    let n = str_len(swiz);
+    if dim == 0 || n < 1 || n > 4 { return ""; }
+    for i in 0..n {
+        let idx = swizzle_comp_idx(str_byte_at(swiz, i));
+        if idx < 0 || idx >= dim { return ""; }
+    }
+    if n == 1 { return "f32"; }
+    if n == 2 { return "vec2"; }
+    if n == 3 { return "vec3"; }
+    return "vec4";
+}
+
+fn is_persist_field_type(t: str) -> bool {
+    return str_eq(t, "i32") || str_eq(t, "i64") || str_eq(t, "f32") || str_eq(t, "f64") ||
+           str_eq(t, "bool") || str_eq(t, "str") ||
+           str_eq(t, "vec2") || str_eq(t, "vec3") || str_eq(t, "vec4") ||
+           str_eq(t, "quat") || str_eq(t, "mat4");
+}
+
+fn is_persist_struct(p: Program, t: str) -> bool {
+    if !p.struct_map.has(t) { return false; }
+    let sidx = p.struct_map.get(t);
+    return p.structs[sidx].is_persist == 1;
+}
+
+fn is_glsl_type(t: str) -> bool {
+    return str_eq(t, "f32") || str_eq(t, "i32") || str_eq(t, "bool") ||
+           str_eq(t, "vec2") || str_eq(t, "vec3") || str_eq(t, "vec4") || str_eq(t, "mat4");
+}
+
+fn is_shader_type(t: str) -> bool {
+    return str_starts_with(t, "shader<") && str_ends_with(t, ">");
+}
+
+fn shader_type_name(t: str) -> str {
+    return str_slice(t, 7, str_len(t) - 1);
+}
+
+fn tc_check_glsl_struct(p: Program, st_name: str, role: str, file: str, line: i32, col: i32) {
+    if !p.struct_map.has(st_name) {
+        prog_error(p, "E0407", str_concat("Shader ", str_concat(role, str_concat(" type '", str_concat(st_name, "' must be a struct")))), file, line, col, "");
+        return;
+    }
+    let sidx = p.struct_map.get(st_name);
+    let sd = p.structs[sidx];
+    for j in 0..sd.field_count {
+        let f = p.struct_fields[sd.field_start + j];
+        if !is_glsl_type(f.type_name) {
+            prog_error(p, "E0407", str_concat("Shader ", str_concat(role, str_concat(" field '", str_concat(st_name, str_concat(".", str_concat(f.name, str_concat("' has non-GPU type '", str_concat(f.type_name, "'")))))))), file, line, col, "GPU shader structs support f32, i32, bool, vec2, vec3, vec4, mat4");
+        }
+    }
+}
+
+fn tc_validate_shader_use(p: Program, arg_types: vec<str>, file: str, line: i32, col: i32) {
+    if arg_types.len != 2 {
+        prog_error(p, "E0408", str_concat("use_shader expects 2 arguments (Shader, uniforms), got ", to_str(arg_types.len)), file, line, col, "");
+        return;
+    }
+    let st = arg_types[0];
+    if !is_shader_type(st) {
+        prog_error(p, "E0408", str_concat("First argument of use_shader must be a shader name, got '", str_concat(st, "'")), file, line, col, "");
+        return;
+    }
+    let sname = shader_type_name(st);
+    let sidx = p.shader_map.get(sname);
+    let sd = p.shaders[sidx];
+    let ut = arg_types[1];
+    if str_len(sd.uniform_type) == 0 {
+        prog_error(p, "E0408", str_concat("Shader '", str_concat(sname, "' does not declare a uniform struct")), file, line, col, "");
+    } else if !str_eq(ut, sd.uniform_type) && !str_eq(ut, "any") {
+        prog_error(p, "E0408", str_concat("Shader '", str_concat(sname, str_concat("' expects uniform struct '", str_concat(sd.uniform_type, str_concat("', got '", str_concat(ut, "'")))))), file, line, col, "pass an instance of the exact uniform struct declared by the shader");
+    }
+}
+
+fn is_soa_type(t: str) -> bool {
+    return str_starts_with(t, "soa_pool<") && str_ends_with(t, ">");
+}
+
+fn soa_elem_type(t: str) -> str {
+    return str_slice(t, 9, str_len(t) - 1);
+}
+
+fn is_soa_col_type(t: str) -> bool {
+    return str_starts_with(t, "soa_col<") && str_ends_with(t, ">");
+}
+
+fn soa_col_elem_type(t: str) -> str {
+    return str_slice(t, 8, str_len(t) - 1);
+}
+
 fn is_option_type(t: str) -> bool {
     return str_starts_with(t, "Option<") && str_ends_with(t, ">");
 }
@@ -112,6 +228,9 @@ fn mangle_type_id(t: str) -> str {
     if is_vec_type(t) {
         return str_concat("Vec_", mangle_type_id(vec_elem_type(t)));
     }
+    if is_soa_type(t) {
+        return str_concat("SoaPool_", mangle_type_id(soa_elem_type(t)));
+    }
     if is_map_type(t) {
         return str_concat("Map_", str_concat(mangle_type_id(map_key_type(t)), str_concat("_", mangle_type_id(map_val_type(t)))));
     }
@@ -199,7 +318,10 @@ fn register_mono_struct(p: Program, t: str) {
 
 fn is_valid_type(p: Program, t: str) -> bool {
     if str_eq(t, "void") || str_eq(t, "bool") || str_eq(t, "str") || str_eq(t, "ptr") { return true; }
-    if is_numeric_type(t) { return true; }
+    if is_numeric_type(t) || is_math_type(t) { return true; }
+    if is_soa_type(t) {
+        return is_valid_type(p, soa_elem_type(t));
+    }
     if p.struct_map.has(t) || p.enum_map.has(t) { return true; }
     if is_vec_type(t) {
         return is_valid_type(p, vec_elem_type(t));
@@ -261,8 +383,18 @@ fn builtin_ret_type(name: str) -> str {
     if str_eq(name, "sb_len") { return "i32"; }
     if str_eq(name, "sb_to_str") { return "str"; }
 
-    if str_eq(name, "time_ms") { return "i64"; }
-    if str_eq(name, "time_now") || str_eq(name, "sin") || str_eq(name, "cos") || str_eq(name, "sqrt") || str_eq(name, "fabs") || str_eq(name, "floor") || str_eq(name, "ceil") { return "f32"; }
+    if str_eq(name, "time_ms") || str_eq(name, "time_us") { return "i64"; }
+    if str_eq(name, "shader_uniform_uploads") { return "i32"; }
+    if str_eq(name, "shader_last_bound") { return "str"; }
+    if str_eq(name, "profile_frame_begin") || str_eq(name, "profile_frame_end") || str_eq(name, "profile_zone_begin") || str_eq(name, "profile_zone_end") || str_eq(name, "profile_report") { return "void"; }
+    if str_eq(name, "profile_frame_ms") || str_eq(name, "profile_budget_pct") { return "f32"; }
+    if str_eq(name, "vec2") { return "vec2"; }
+    if str_eq(name, "vec3") || str_eq(name, "cross") { return "vec3"; }
+    if str_eq(name, "vec4") { return "vec4"; }
+    if str_eq(name, "quat") || str_eq(name, "quat_identity") || str_eq(name, "quat_from_axis_angle") { return "quat"; }
+    if str_eq(name, "mat4_identity") || str_eq(name, "mat4_translate") || str_eq(name, "mat4_scale") || str_eq(name, "mat4_rotate_y") || str_eq(name, "mat4_perspective") { return "mat4"; }
+    if str_eq(name, "dot") || str_eq(name, "length") || str_eq(name, "length_sq") || str_eq(name, "distance") || str_eq(name, "clamp") { return "f32"; }
+    if str_eq(name, "time_now") || str_eq(name, "sin") || str_eq(name, "cos") || str_eq(name, "sqrt") || str_eq(name, "fabs") || str_eq(name, "floor") || str_eq(name, "ceil") || str_eq(name, "pow") || str_eq(name, "tan") { return "f32"; }
     if str_eq(name, "abs") || str_eq(name, "min") || str_eq(name, "max") { return "i32"; }
 
     return "";
@@ -430,6 +562,15 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
             prog_error(p, "E0203", str_concat("Unknown value type '", str_concat(vt, "' in map<K,V>()")), n.file, n.line, n.col, "");
         }
         t = str_concat("map<", str_concat(kt, str_concat(",", str_concat(vt, ">"))));
+    } else if n.kind == NodeKind::ND_SOA_ALLOC {
+        let et = subst_type(n.type_name, tsub);
+        if !is_valid_type(p, et) {
+            prog_error(p, "E0203", str_concat("Unknown element type '", str_concat(et, "' in soa_pool<T>()")), n.file, n.line, n.col, "");
+        }
+        if n.left >= 0 {
+            tc_expr(p, n.left, env_names, env_types, tsub, ret_type, "i32");
+        }
+        t = str_concat("soa_pool<", str_concat(et, ">"));
     } else if n.kind == NodeKind::ND_ENUM_LIT {
         if !p.enum_map.has(n.name) {
             prog_error(p, "E0203", str_concat("Unknown enum '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
@@ -479,6 +620,8 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
         } else if p.const_map.has(n.name) {
             let cidx = p.const_map.get(n.name);
             t = p.consts[cidx].type_name;
+        } else if p.shader_map.has(n.name) {
+            t = str_concat("shader<", str_concat(n.name, ">"));
         } else {
             prog_error(p, "E0201", str_concat("Undefined variable '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
             t = "any";
@@ -499,7 +642,13 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
         if str_eq(n.op, "&&") || str_eq(n.op, "||") || str_eq(n.op, "==") || str_eq(n.op, "!=") || str_eq(n.op, "<") || str_eq(n.op, "<=") || str_eq(n.op, ">") || str_eq(n.op, ">=") {
             t = "bool";
         } else {
-            if str_eq(lt, "i64") || str_eq(rt, "i64") { t = "i64"; }
+            if str_eq(lt, "mat4") && str_eq(rt, "vec4") { t = "vec4"; }
+            else if str_eq(lt, "mat4") && str_eq(rt, "mat4") { t = "mat4"; }
+            else if str_eq(lt, "quat") && str_eq(rt, "vec3") { t = "vec3"; }
+            else if str_eq(lt, "quat") && str_eq(rt, "quat") { t = "quat"; }
+            else if is_vec_math_type(lt) { t = lt; }
+            else if is_vec_math_type(rt) { t = rt; }
+            else if str_eq(lt, "i64") || str_eq(rt, "i64") { t = "i64"; }
             else if str_eq(lt, "f64") || str_eq(rt, "f64") { t = "f64"; }
             else if str_eq(lt, "f32") || str_eq(rt, "f32") { t = "f32"; }
             else { t = lt; }
@@ -510,6 +659,27 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
             t = "i32";
         } else if is_map_type(ot) && str_eq(n.name, "len") {
             t = "i32";
+        } else if is_vec_math_type(ot) {
+            let sw = tc_swizzle_type(ot, n.name);
+            if str_len(sw) == 0 {
+                prog_error(p, "E0204", str_concat("Invalid swizzle '.", str_concat(n.name, str_concat("' on type '", str_concat(ot, "'")))), n.file, n.line, n.col, "");
+                t = "any";
+            } else {
+                t = sw;
+            }
+        } else if is_soa_type(ot) {
+            if str_eq(n.name, "len") || str_eq(n.name, "cap") {
+                t = "i32";
+            } else {
+                let st_et = soa_elem_type(ot);
+                let ft = tc_lookup_field(p, st_et, n.name);
+                if str_len(ft) == 0 {
+                    prog_error(p, "E0204", str_concat("SoA struct '", str_concat(st_et, str_concat("' has no column '", str_concat(n.name, "'")))), n.file, n.line, n.col, "");
+                    t = "any";
+                } else {
+                    t = str_concat("soa_col<", str_concat(ft, ">"));
+                }
+            }
         } else {
             let ft = tc_lookup_field(p, ot, n.name);
             if str_len(ft) == 0 {
@@ -528,6 +698,8 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
             t = vec_elem_type(ot);
         } else if is_map_type(ot) {
             t = map_val_type(ot);
+        } else if is_soa_col_type(ot) {
+            t = soa_col_elem_type(ot);
         } else {
             if !str_eq(ot, "any") {
                 prog_error(p, "E0301", str_concat("Cannot index into non-collection type '", str_concat(ot, "'")), n.file, n.line, n.col, "");
@@ -644,21 +816,40 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
             }
             t = ed.ret_type;
         } else {
-            let bt = builtin_ret_type(n.name);
-            if str_len(bt) > 0 {
-                t = bt;
+            if (str_eq(n.name, "normalize") || str_eq(n.name, "lerp")) && arg_types.len >= 1 {
+                t = arg_types[0];
+            } else if str_eq(n.name, "use_shader") || str_eq(n.name, "gfx_use_shader") {
+                tc_validate_shader_use(p, arg_types, n.file, n.line, n.col);
+                t = "i32";
+            } else if str_eq(n.name, "shader_vert_glsl330") || str_eq(n.name, "shader_frag_glsl330") || str_eq(n.name, "shader_vert_es300") || str_eq(n.name, "shader_frag_es300") {
+                if arg_types.len != 1 || !is_shader_type(arg_types[0]) {
+                    prog_error(p, "E0408", str_concat("'", str_concat(n.name, "' expects 1 shader name argument")), n.file, n.line, n.col, "");
+                }
+                t = "str";
             } else {
-                prog_error(p, "E0202", str_concat("Undefined function '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
-                t = "any";
+                let bt = builtin_ret_type(n.name);
+                if str_len(bt) > 0 {
+                    t = bt;
+                } else {
+                    prog_error(p, "E0202", str_concat("Undefined function '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+                    t = "any";
+                }
             }
         }
     } else if n.kind == NodeKind::ND_METHOD_CALL {
-        let recv_t = tc_expr(p, n.left, env_names, env_types, tsub, ret_type, "");
         let arg_types = vec<str>();
         for i in 0..n.child_count {
             let aid = p.child_ids[n.child_start + i];
             arg_types.push(tc_expr(p, aid, env_names, env_types, tsub, ret_type, ""));
         }
+        let recv_node = p.nodes[n.left];
+        if str_eq(n.name, "use_shader") && recv_node.kind == NodeKind::ND_IDENT && str_eq(recv_node.name, "gfx") {
+            tc_validate_shader_use(p, arg_types, n.file, n.line, n.col);
+            t = "i32";
+            p.node_types[id] = t;
+            return t;
+        }
+        let recv_t = tc_expr(p, n.left, env_names, env_types, tsub, ret_type, "");
         if is_vec_type(recv_t) {
             let elem = vec_elem_type(recv_t);
             if str_eq(n.name, "push") || str_eq(n.name, "clear") || str_eq(n.name, "reserve") || str_eq(n.name, "extend") || str_eq(n.name, "reverse") {
@@ -669,6 +860,15 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
                 t = "bool";
             } else {
                 prog_error(p, "E0204", str_concat("Unknown vec method '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
+                t = "any";
+            }
+        } else if is_soa_type(recv_t) {
+            if str_eq(n.name, "push") || str_eq(n.name, "clear") || str_eq(n.name, "release") || str_eq(n.name, "reserve") {
+                t = "void";
+            } else if str_eq(n.name, "is_empty") {
+                t = "bool";
+            } else {
+                prog_error(p, "E0204", str_concat("Unknown soa_pool method '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
                 t = "any";
             }
         } else if is_map_type(recv_t) {
@@ -687,6 +887,14 @@ fn tc_expr(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
             } else {
                 prog_error(p, "E0204", str_concat("Unknown map method '", str_concat(n.name, "'")), n.file, n.line, n.col, "");
                 t = "any";
+            }
+        } else if is_persist_struct(p, recv_t) && (str_eq(n.name, "save") || str_eq(n.name, "load") || str_eq(n.name, "snapshot") || str_eq(n.name, "rewind") || str_eq(n.name, "history_len") || str_eq(n.name, "clear_history")) {
+            if str_eq(n.name, "save") || str_eq(n.name, "load") || str_eq(n.name, "rewind") {
+                t = "bool";
+            } else if str_eq(n.name, "snapshot") || str_eq(n.name, "history_len") {
+                t = "i32";
+            } else {
+                t = "void";
             }
         } else {
             let mname = str_concat(recv_t, str_concat("__", n.name));
@@ -847,6 +1055,8 @@ fn tc_stmt(p: Program, id: i32, env_names: vec<str>, env_types: vec<str>, tsub: 
         let elem_t = "any";
         if is_vec_type(iter_t) {
             elem_t = vec_elem_type(iter_t);
+        } else if is_soa_type(iter_t) {
+            elem_t = soa_elem_type(iter_t);
         } else if !str_eq(iter_t, "any") {
             prog_error(p, "E0301", str_concat("Cannot iterate over non-vec type '", str_concat(iter_t, "'")), n.file, n.line, n.col, "");
         }
@@ -940,6 +1150,9 @@ fn typecheck_program(p: Program) {
             if !is_valid_type(p, fd.type_name) {
                 prog_error(p, "E0203", str_concat("Unknown field type '", str_concat(fd.type_name, str_concat("' in struct ", sd.name))), sd.file, sd.line, sd.col, "");
             }
+            if sd.is_persist == 1 && !is_persist_field_type(fd.type_name) {
+                prog_error(p, "E0410", str_concat("@persist struct '", str_concat(sd.name, str_concat("' field '", str_concat(fd.name, str_concat("' has unsupported type '", str_concat(fd.type_name, "'")))))), sd.file, sd.line, sd.col, "@persist supports i32, i64, f32, f64, bool, str, vec2, vec3, vec4, quat, mat4");
+            }
         }
     }
 
@@ -951,6 +1164,75 @@ fn typecheck_program(p: Program) {
         let actual = tc_expr(p, cd.expr_id, empty_n, empty_t, empty_sub, cd.type_name, cd.type_name);
         if !types_compatible(cd.type_name, actual) {
             prog_error(p, "E0301", str_concat("Const '", str_concat(cd.name, str_concat("' expects ", str_concat(cd.type_name, str_concat(", got ", actual))))), cd.file, cd.line, cd.col, "");
+        }
+    }
+
+    // Register and validate v15B unified CPU+GPU shader contracts
+    for i in 0..p.shaders.len {
+        let sd = p.shaders[i];
+        if p.shader_map.has(sd.name) {
+            prog_error(p, "E0104", str_concat("Duplicate shader '", str_concat(sd.name, "'")), sd.file, sd.line, sd.col, "");
+        } else {
+            p.shader_map.set(sd.name, i);
+        }
+    }
+    for i in 0..p.shaders.len {
+        let sd = p.shaders[i];
+        if !p.fn_map.has(sd.vert_fn) {
+            prog_error(p, "E0401", str_concat("Shader '", str_concat(sd.name, str_concat("' references unknown vertex function '", str_concat(sd.vert_fn, "'")))), sd.file, sd.line, sd.col, "");
+            continue;
+        }
+        if !p.fn_map.has(sd.frag_fn) {
+            prog_error(p, "E0402", str_concat("Shader '", str_concat(sd.name, str_concat("' references unknown fragment function '", str_concat(sd.frag_fn, "'")))), sd.file, sd.line, sd.col, "");
+            continue;
+        }
+        let vf = p.fns[p.fn_map.get(sd.vert_fn)];
+        let ff = p.fns[p.fn_map.get(sd.frag_fn)];
+        if vf.shader_stage != 1 {
+            prog_error(p, "E0401", str_concat("Shader '", str_concat(sd.name, str_concat("' vertex function '", str_concat(sd.vert_fn, "' must be annotated with @vertex")))), sd.file, sd.line, sd.col, "");
+        }
+        if ff.shader_stage != 2 {
+            prog_error(p, "E0402", str_concat("Shader '", str_concat(sd.name, str_concat("' fragment function '", str_concat(sd.frag_fn, "' must be annotated with @fragment")))), sd.file, sd.line, sd.col, "");
+        }
+        // Check vertex input struct
+        if vf.param_count < 1 || vf.param_count > 2 {
+            prog_error(p, "E0401", str_concat("@vertex function '", str_concat(vf.name, "' must take (v: VertexIn) or (v: VertexIn, u: Uniforms)")), vf.file, vf.line, vf.col, "");
+        } else {
+            let vin_t = p.fn_params[vf.param_start].type_name;
+            tc_check_glsl_struct(p, vin_t, "vertex input", vf.file, vf.line, vf.col);
+        }
+        // Check varying contract: vertex return struct == fragment first parameter
+        let vout_t = vf.ret_type;
+        tc_check_glsl_struct(p, vout_t, "vertex output", vf.file, vf.line, vf.col);
+        let clip_ft = tc_lookup_field(p, vout_t, "clip_pos");
+        if !str_eq(clip_ft, "vec4") {
+            prog_error(p, "E0404", str_concat("@vertex return struct '", str_concat(vout_t, "' must define 'clip_pos: vec4'")), vf.file, vf.line, vf.col, "");
+        }
+        if ff.param_count < 1 || ff.param_count > 2 {
+            prog_error(p, "E0402", str_concat("@fragment function '", str_concat(ff.name, "' must take (inp: VsOut) or (inp: VsOut, u: Uniforms)")), ff.file, ff.line, ff.col, "");
+        } else {
+            let fin_t = p.fn_params[ff.param_start].type_name;
+            if !str_eq(vout_t, fin_t) {
+                prog_error(p, "E0403", str_concat("Shader '", str_concat(sd.name, str_concat("' stage mismatch: @vertex returns '", str_concat(vout_t, str_concat("' but @fragment expects '", str_concat(fin_t, "'")))))), sd.file, sd.line, sd.col, "make @vertex return type and @fragment first parameter type identical");
+            }
+        }
+        if !str_eq(ff.ret_type, "vec4") {
+            prog_error(p, "E0405", str_concat("@fragment function '", str_concat(ff.name, str_concat("' must return vec4, got '", str_concat(ff.ret_type, "'")))), ff.file, ff.line, ff.col, "");
+        }
+        // Check uniform struct contract
+        let vu_t = "";
+        let fu_t = "";
+        if vf.param_count == 2 { vu_t = p.fn_params[vf.param_start + 1].type_name; }
+        if ff.param_count == 2 { fu_t = p.fn_params[ff.param_start + 1].type_name; }
+        let u_t = vu_t;
+        if str_len(vu_t) > 0 && str_len(fu_t) > 0 && !str_eq(vu_t, fu_t) {
+            prog_error(p, "E0406", str_concat("Shader '", str_concat(sd.name, str_concat("' uniform mismatch: @vertex uses '", str_concat(vu_t, str_concat("' but @fragment uses '", str_concat(fu_t, "'")))))), sd.file, sd.line, sd.col, "");
+        } else if str_len(u_t) == 0 {
+            u_t = fu_t;
+        }
+        if str_len(u_t) > 0 {
+            tc_check_glsl_struct(p, u_t, "uniform", sd.file, sd.line, sd.col);
+            p.shaders[i].uniform_type = u_t;
         }
     }
 

@@ -4,6 +4,7 @@ import "lexer.cadl";
 import "parser.cadl";
 import "typecheck.cadl";
 import "ownership.cadl";
+import "codegen_glsl.cadl";
 import "codegen_c.cadl";
 import "project.cadl";
 
@@ -142,7 +143,7 @@ fn is_tinycc(cc: str) -> bool {
     return str_starts_with(bn, "tcc") || str_starts_with(bn, "TCC");
 }
 
-fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
+fn compile_c_to_native(c_file: str, out_exe: str, profile_mode: bool) -> i32 {
     let cc = find_c_compiler();
     if str_len(cc) == 0 {
         eprintln("error[E0502]: No C compiler (gcc/clang/cc/tcc) found on PATH or bundled");
@@ -164,6 +165,7 @@ fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
         if fs_is_dir(lib_dir) {
             args.push(str_concat("-L", lib_dir));
         }
+        if profile_mode { args.push("-DCADL_PROFILE=1"); }
         args.push(c_file);
         args.push("-o");
         args.push(out_exe);
@@ -172,12 +174,13 @@ fn compile_c_to_native(c_file: str, out_exe: str) -> i32 {
         }
         return proc_exec_args(args);
     }
-    args.push("-O2");
+    args.push("-O3");
     args.push("-std=c99");
     if is_windows_host() {
         args.push("-mno-avx");
         args.push("-mstackrealign");
     }
+    if profile_mode { args.push("-DCADL_PROFILE=1"); }
     args.push(c_file);
     args.push("-o");
     args.push(out_exe);
@@ -241,7 +244,7 @@ fn build_web_native(c_code: str, stem: str, out_path: str) -> i32 {
     return rc;
 }
 
-fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache: bool, web_mode: bool, manifest: CadlManifest) -> i32 {
+fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache: bool, web_mode: bool, profile_mode: bool, manifest: CadlManifest) -> i32 {
     let p = program_new();
     let loaded = map<str, i32>();
     load_module_recursive(p, input_file, loaded, manifest);
@@ -304,7 +307,7 @@ fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache
             eprintln(str_concat("error: Failed to write temporary C file ", tmp_c));
             return 1;
         }
-        let rc = compile_c_to_native(tmp_c, cached_exe);
+        let rc = compile_c_to_native(tmp_c, cached_exe, profile_mode);
         if rc != 0 {
             eprintln("error[E0502]: C compiler failed while building native binary");
             return rc;
@@ -327,7 +330,7 @@ fn compile_and_execute_single(input_file: str, cmd: str, out_path: str, no_cache
         if !file_copy(cached_exe, final_out) {
             let tmp_c2 = path_join(cache_dir, str_concat(stem, "_direct.c"));
             file_write(tmp_c2, c_code);
-            return compile_c_to_native(tmp_c2, final_out);
+            return compile_c_to_native(tmp_c2, final_out, profile_mode);
         }
         if !is_windows_host() {
             let ch_args = vec<str>();
@@ -384,7 +387,7 @@ fn cmd_test_native(target: str, no_cache: bool) -> i32 {
     let passed: i32 = 0;
     let failed: i32 = 0;
     for tf in test_files {
-        let rc = compile_and_execute_single(tf, "run", "", no_cache, false, manifest);
+        let rc = compile_and_execute_single(tf, "run", "", no_cache, false, false, manifest);
         if rc == 0 {
             println(str_concat("  [PASS] ", tf));
             passed = passed + 1;
@@ -401,8 +404,62 @@ fn cmd_test_native(target: str, no_cache: bool) -> i32 {
     return 0;
 }
 
+
+fn cmd_bench_native(input_file: str, runs: i32, no_cache: bool) -> i32 {
+    let mdir = find_manifest_dir(cwd());
+    let manifest = manifest_empty();
+    if str_len(mdir) > 0 { manifest = parse_cadl_toml(mdir); }
+    let target = input_file;
+    if str_len(target) == 0 && manifest.found {
+        target = manifest.entry;
+    }
+    if str_len(target) == 0 {
+        eprintln("error: Usage: cadlc bench <file.cadl> [--runs N]");
+        return 1;
+    }
+    let tmp_dir = path_join(fs_temp_dir(), "cadl_v15_bench");
+    dir_create_all(tmp_dir);
+    let out_exe = path_join(tmp_dir, str_concat(path_stem(target), "_bench"));
+    if is_windows_host() {
+        out_exe = str_concat(out_exe, ".exe");
+    }
+    let brc = compile_and_execute_single(target, "build", out_exe, no_cache, false, false, manifest);
+    if brc != 0 { return brc; }
+
+    let run_args = vec<str>();
+    run_args.push(out_exe);
+    // Warmup run
+    let wrc = proc_exec_args(run_args);
+    if wrc != 0 { return wrc; }
+
+    let n: i32 = runs;
+    if n < 1 { n = 5; }
+    let min_ms: i64 = 999999999;
+    let total_ms: i64 = 0;
+    for i in 0..n {
+        let t0 = time_ms();
+        let rc = proc_exec_args(run_args);
+        let dt = time_ms() - t0;
+        if rc != 0 { return rc; }
+        if dt < min_ms { min_ms = dt; }
+        total_ms = total_ms + dt;
+    }
+    let n64: i64 = n;
+    let avg_ms: i64 = total_ms / n64;
+    print("[cadlc bench] ");
+    print(target);
+    print(" | runs=");
+    print(n);
+    print(" | min=");
+    print(min_ms);
+    print(" ms | avg=");
+    print(avg_ms);
+    println(" ms");
+    return 0;
+}
+
 fn print_usage() {
-    println("CADL v14.5.0 Self-Hosted Compiler (cadlc_native)");
+    println("CADL v15.0.0 (v15A) Self-Hosted Compiler (cadlc_native)");
     println("Usage:");
     println("  cadlc init [name]                     Initialize a CADL project with cadl.toml");
     println("  cadlc new <name>                      Create a new CADL project directory");
@@ -413,6 +470,7 @@ fn print_usage() {
     println("  cadlc fmt [--check] [files...]        Format CADL source files");
     println("  cadlc add <pkg> --path <dir>          Add a local package dependency to cadl.toml");
     println("  cadlc emit-c <file.cadl> [-o <out.c>]");
+    println("  cadlc emit-glsl <file.cadl> [--es300]");
     println("  cadlc version");
 }
 
@@ -425,7 +483,7 @@ fn main() -> i32 {
 
     let cmd = cli_args[1];
     if str_eq(cmd, "version") || str_eq(cmd, "--version") {
-        println("cadlc v14.5.0 (self-hosted native CADL compiler)");
+        println("cadlc v15.0.0 (self-hosted native CADL compiler)");
         return 0;
     }
 
@@ -490,6 +548,70 @@ fn main() -> i32 {
         return cmd_test_native(target, no_cache);
     }
 
+    if str_eq(cmd, "emit-glsl") {
+        let target = "";
+        let es300 = 0;
+        let idx = 2;
+        while idx < arg_count() {
+            let a = arg_get(idx);
+            if str_eq(a, "--es300") || str_eq(a, "--web") {
+                es300 = 1;
+            } else if !str_starts_with(a, "-") && str_len(target) == 0 {
+                target = a;
+            }
+            idx = idx + 1;
+        }
+        if str_len(target) == 0 {
+            eprintln("error: Usage: cadlc emit-glsl <file.cadl> [--es300]");
+            return 1;
+        }
+        let mdir = find_manifest_dir(path_dirname(path_abs(target)));
+        let manifest = manifest_empty();
+        if str_len(mdir) > 0 { manifest = parse_cadl_toml(mdir); }
+        let p = program_new();
+        let loaded = map<str, i32>();
+        load_module_recursive(p, target, loaded, manifest);
+        if p.errors[0] > 0 { return 1; }
+        typecheck_program(p);
+        if p.errors[0] > 0 { return 1; }
+        if p.shaders.len == 0 {
+            println("// No shader declarations found.");
+            return 0;
+        }
+        for i in 0..p.shaders.len {
+            let sd = p.shaders[i];
+            let prof = "GLSL 330 core";
+            if es300 == 1 { prof = "GLSL ES 300 (WebGL2)"; }
+            println(str_concat("// === Shader ", str_concat(sd.name, str_concat(" [", str_concat(prof, "] — VERTEX ===")))));
+            println(glsl_generate_stage(p, sd.vert_fn, 1, es300));
+            println(str_concat("// === Shader ", str_concat(sd.name, str_concat(" [", str_concat(prof, "] — FRAGMENT ===")))));
+            println(glsl_generate_stage(p, sd.frag_fn, 2, es300));
+        }
+        return 0;
+    }
+
+    if str_eq(cmd, "bench") {
+        let target = "";
+        let runs: i32 = 5;
+        let no_cache = false;
+        let i: i32 = 2;
+        while i < cli_args.len {
+            if str_eq(cli_args[i], "--no-cache") {
+                no_cache = true;
+                i = i + 1;
+            } else if str_eq(cli_args[i], "--runs") && i + 1 < cli_args.len {
+                runs = str_to_i32(cli_args[i + 1]);
+                i = i + 2;
+            } else if !str_starts_with(cli_args[i], "-") {
+                target = cli_args[i];
+                i = i + 1;
+            } else {
+                i = i + 1;
+            }
+        }
+        return cmd_bench_native(target, runs, no_cache);
+    }
+
     if !str_eq(cmd, "build") && !str_eq(cmd, "run") && !str_eq(cmd, "check") && !str_eq(cmd, "emit-c") {
         eprintln(str_concat("error: Unknown command '", str_concat(cmd, "'")));
         print_usage();
@@ -500,6 +622,7 @@ fn main() -> i32 {
     let out_path = "";
     let no_cache = false;
     let web_mode = false;
+    let profile_mode = false;
     let i: i32 = 2;
     while i < cli_args.len {
         let a = cli_args[i];
@@ -511,6 +634,10 @@ fn main() -> i32 {
             i = i + 1;
         } else if str_eq(a, "--web") {
             web_mode = true;
+            i = i + 1;
+        } else if str_eq(a, "--profile") {
+            profile_mode = true;
+            no_cache = true;
             i = i + 1;
         } else if !str_starts_with(a, "-") && str_len(input_file) == 0 {
             input_file = a;
@@ -547,5 +674,5 @@ fn main() -> i32 {
         }
     }
 
-    return compile_and_execute_single(input_file, cmd, out_path, no_cache, web_mode, manifest);
+    return compile_and_execute_single(input_file, cmd, out_path, no_cache, web_mode, profile_mode, manifest);
 }

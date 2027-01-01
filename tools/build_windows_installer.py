@@ -222,7 +222,7 @@ static bool has_c_compiler(char *out_buf, size_t out_sz) {
 int main(void) {
     SetConsoleOutputCP(CP_UTF8);
     printf("============================================================\n");
-    printf("  CADL v14.5.0 Setup  (Native Self-Hosted Compiler)\n");
+    printf("  CADL v15.0.0 Setup  (Native Self-Hosted Compiler)\n");
     printf("  https://github.com/CreoxFlow/cadl\n");
     printf("============================================================\n\n");
 

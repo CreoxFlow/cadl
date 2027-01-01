@@ -1955,3 +1955,160 @@ void gfx_hud_text(float x, float y, float scale, float r, float g, float b, cons
     (void)x; (void)y; (void)scale; (void)r; (void)g; (void)b; (void)text;
 #endif
 }
+
+/* ============================================================================
+ * v15B Unified CPU+GPU Shader Binding & Typed Uniform Upload (Hot-Reloadable)
+ * ============================================================================ */
+typedef struct {
+    char name[128];
+    const char *vert_src;
+    const char *frag_src;
+    int32_t handle;
+} GfxUnifiedEntry;
+
+static GfxUnifiedEntry _gfx_unified_cache[64];
+static int32_t _gfx_unified_count = 0;
+
+int32_t gfx_use_unified_shader(const char *name, const char *vert_src, const char *frag_src) {
+    if (!name || !vert_src || !frag_src) return -1;
+    int32_t handle = -1;
+    for (int32_t i = 0; i < _gfx_unified_count; i++) {
+        if (strcmp(_gfx_unified_cache[i].name, name) == 0) {
+            if (_gfx_unified_cache[i].vert_src != vert_src || _gfx_unified_cache[i].frag_src != frag_src) {
+                int32_t nh = gfx_compile_shader(vert_src, frag_src);
+                if (nh >= 0) {
+                    if (_gfx_unified_cache[i].handle >= 0) gfx_destroy_shader(_gfx_unified_cache[i].handle);
+                    _gfx_unified_cache[i].handle = nh;
+                    _gfx_unified_cache[i].vert_src = vert_src;
+                    _gfx_unified_cache[i].frag_src = frag_src;
+                }
+            }
+            handle = _gfx_unified_cache[i].handle;
+            break;
+        }
+    }
+    if (handle < 0) {
+        handle = gfx_compile_shader(vert_src, frag_src);
+        if (handle >= 0 && _gfx_unified_count < 64) {
+            GfxUnifiedEntry *e = &_gfx_unified_cache[_gfx_unified_count++];
+            strncpy(e->name, name, 127);
+            e->name[127] = '\0';
+            e->vert_src = vert_src;
+            e->frag_src = frag_src;
+            e->handle = handle;
+        }
+    }
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUseProgram) {
+        _glUseProgram(_gfx_shaders[handle].gl_prog);
+    }
+#endif
+    return handle;
+}
+
+void gfx_uniform_f32(int32_t handle, const char *uname, float v) {
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniform1f && _glGetUniformLocation) {
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        if (loc >= 0) _glUniform1f(loc, v);
+    }
+#else
+    (void)handle; (void)uname; (void)v;
+#endif
+}
+
+void gfx_uniform_i32(int32_t handle, const char *uname, int32_t v) {
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniform1i && _glGetUniformLocation) {
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        if (loc >= 0) _glUniform1i(loc, v);
+    }
+#else
+    (void)handle; (void)uname; (void)v;
+#endif
+}
+
+void gfx_uniform_vec2(int32_t handle, const char *uname, float x, float y) {
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glGetUniformLocation) {
+        typedef void (APIENTRY *PFN_U2F)(GLint, GLfloat, GLfloat);
+        static PFN_U2F fn_u2f = NULL;
+        if (!fn_u2f) fn_u2f = (PFN_U2F)_gfx_get_proc("glUniform2f");
+        if (fn_u2f) {
+            GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+            if (loc >= 0) fn_u2f(loc, x, y);
+        }
+    }
+#else
+    (void)handle; (void)uname; (void)x; (void)y;
+#endif
+}
+
+void gfx_uniform_vec3(int32_t handle, const char *uname, float x, float y, float z) {
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniform3f && _glGetUniformLocation) {
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        if (loc >= 0) _glUniform3f(loc, x, y, z);
+    }
+#else
+    (void)handle; (void)uname; (void)x; (void)y; (void)z;
+#endif
+}
+
+void gfx_uniform_vec4(int32_t handle, const char *uname, float x, float y, float z, float w) {
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glGetUniformLocation) {
+        typedef void (APIENTRY *PFN_U4F)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
+        static PFN_U4F fn_u4f = NULL;
+        if (!fn_u4f) fn_u4f = (PFN_U4F)_gfx_get_proc("glUniform4f");
+        if (fn_u4f) {
+            GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+            if (loc >= 0) fn_u4f(loc, x, y, z, w);
+        }
+    }
+#else
+    (void)handle; (void)uname; (void)x; (void)y; (void)z; (void)w;
+#endif
+}
+
+void gfx_uniform_mat4(int32_t handle, const char *uname, const float *m16) {
+#ifdef _WIN32
+    if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniformMatrix4fv && _glGetUniformLocation) {
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        if (loc >= 0) _glUniformMatrix4fv(loc, 1, GL_FALSE, m16);
+    }
+#else
+    (void)handle; (void)uname; (void)m16;
+#endif
+}
+
+/* ============================================================================
+ * v15C Live 16.6 ms (60 FPS) Frame-Budget Profiler HUD Overlay
+ * ============================================================================ */
+void gfx_draw_profile_hud(float frame_ms, int32_t zone_count, const char **names, const float *ms_vals) {
+    if (zone_count < 0) zone_count = 0;
+    if (zone_count > 8) zone_count = 8;
+    float panel_h = 56.0f + (float)zone_count * 22.0f;
+    float panel_x = 940.0f;
+    float panel_y = 16.0f;
+    float panel_w = 324.0f;
+    gfx_hud_rect(panel_x, panel_y, panel_w, panel_h, 0.05f, 0.07f, 0.11f, 0.82f);
+    float ratio = frame_ms / 16.6667f;
+    if (ratio > 1.0f) ratio = 1.0f;
+    float br = ratio < 0.72f ? 0.22f : (ratio < 1.0f ? 0.95f : 0.95f);
+    float bg = ratio < 0.72f ? 0.85f : (ratio < 1.0f ? 0.75f : 0.25f);
+    float bb = ratio < 0.72f ? 0.45f : 0.20f;
+    char hdr[96];
+    snprintf(hdr, sizeof(hdr), "FRAME %.2f / 16.6ms", frame_ms);
+    gfx_hud_text(panel_x + 10.0f, panel_y + 8.0f, 1.8f, 0.95f, 0.98f, 1.0f, hdr);
+    gfx_hud_bar(panel_x + 10.0f, panel_y + 28.0f, panel_w - 20.0f, 12.0f, ratio, br, bg, bb);
+    for (int32_t i = 0; i < zone_count; i++) {
+        float zy = panel_y + 48.0f + (float)i * 22.0f;
+        float zratio = ms_vals[i] / 16.6667f;
+        if (zratio > 1.0f) zratio = 1.0f;
+        char zline[96];
+        snprintf(zline, sizeof(zline), "%-10s %.2fms", names[i] ? names[i] : "zone", ms_vals[i]);
+        gfx_hud_text(panel_x + 10.0f, zy, 1.5f, 0.82f, 0.90f, 0.98f, zline);
+        gfx_hud_bar(panel_x + 195.0f, zy + 2.0f, 118.0f, 9.0f, zratio, 0.30f, 0.72f, 0.96f);
+    }
+}

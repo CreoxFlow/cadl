@@ -62,7 +62,8 @@ enum TokKind {
     TK_PLUSEQ,
     TK_MINUSEQ,
     TK_STAREQ,
-    TK_SLASHEQ
+    TK_SLASHEQ,
+    TK_AT
 }
 
 struct Token {
@@ -103,6 +104,7 @@ enum NodeKind {
     ND_ENUM_LIT,
     ND_VEC_ALLOC,
     ND_MAP_ALLOC,
+    ND_SOA_ALLOC,
     ND_OPTION_SOME,
     ND_OPTION_NONE,
     ND_RESULT_OK,
@@ -151,6 +153,8 @@ struct StructDecl {
     field_count: i32,
     tparam_start: i32,
     tparam_count: i32,
+    is_soa: i32,
+    is_persist: i32,
     file: str,
     line: i32,
     col: i32
@@ -195,6 +199,17 @@ struct FnDecl {
     ret_type: str,
     body_id: i32,
     is_pub: i32,
+    shader_stage: i32,
+    file: str,
+    line: i32,
+    col: i32
+}
+
+struct ShaderDecl {
+    name: str,
+    vert_fn: str,
+    frag_fn: str,
+    uniform_type: str,
     file: str,
     line: i32,
     col: i32
@@ -235,6 +250,10 @@ struct Program {
     mono_fns: vec<MonoFnInst>,
     mono_fn_seen: map<str, i32>,
     mono_targs: vec<str>,
+    soa_loop_pfx: map<str, str>,
+    soa_loop_idx: map<str, str>,
+    shaders: vec<ShaderDecl>,
+    shader_map: map<str, i32>,
     errors: vec<i32>
 }
 
@@ -269,6 +288,10 @@ fn program_new() -> Program {
         mono_fns: vec<MonoFnInst>(),
         mono_fn_seen: map<str, i32>(),
         mono_targs: vec<str>(),
+        soa_loop_pfx: map<str, str>(),
+        soa_loop_idx: map<str, str>(),
+        shaders: vec<ShaderDecl>(),
+        shader_map: map<str, i32>(),
         errors: errs
     };
 }

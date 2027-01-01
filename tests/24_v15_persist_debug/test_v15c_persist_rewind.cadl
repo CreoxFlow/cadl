@@ -1,0 +1,82 @@
+// CADL v15C Test: @persist Binary Save/Load, Time-Travel Rewind Ring & 16.6ms Profiler
+
+@persist
+struct GameState {
+    score: i32,
+    health: f32,
+    player_pos: vec3,
+    player_vel: vec3,
+    grounded: bool,
+    player_name: str
+}
+
+fn step_physics(s: GameState, dt: f32) -> GameState {
+    let next_pos = s.player_pos + s.player_vel * dt;
+    return GameState {
+        score: s.score + 10,
+        health: s.health - 1.5,
+        player_pos: next_pos,
+        player_vel: s.player_vel,
+        grounded: s.grounded,
+        player_name: s.player_name
+    };
+}
+
+fn main() -> i32 {
+    let st = GameState {
+        score: 0,
+        health: 100.0,
+        player_pos: vec3(0.0, 2.0, 0.0),
+        player_vel: vec3(4.0, 0.0, -2.0),
+        grounded: true,
+        player_name: "Lester"
+    };
+
+    // 1. Time-travel snapshot & rewind (10 simulated frames)
+    for f in 0..10 {
+        profile_frame_begin();
+        profile_zone_begin("snapshot");
+        st.snapshot();
+        profile_zone_end("snapshot");
+
+        profile_zone_begin("physics");
+        st = step_physics(st, 0.5);
+        profile_zone_end("physics");
+
+        profile_zone_begin("render");
+        let _dummy = dot(st.player_pos, st.player_vel);
+        profile_zone_end("render");
+        profile_frame_end();
+    }
+    assert(st.score == 100, "after 10 frames score=100");
+    assert(st.history_len() == 10, "history_len == 10");
+
+    // Rewind 5 frames back (to snapshot taken at start of frame 5: score=50, x=10.0)
+    let ok_rw = st.rewind(5);
+    assert(ok_rw, "rewind(5) succeeded");
+    assert(st.score == 50, "rewound score == 50");
+    assert(fabs(st.player_pos.x - 10.0) < 0.01, "rewound player_pos.x == 10.0");
+    assert(fabs(st.health - 92.5) < 0.01, "rewound health == 92.5");
+    assert(str_eq(st.player_name, "Lester"), "rewound player_name preserved");
+
+    st.clear_history();
+    assert(st.history_len() == 0, "clear_history empties ring");
+
+    // 2. Instant binary save & load
+    let save_path = path_join(fs_temp_dir(), "cadl_v15c_test_state.bin");
+    assert(st.save(save_path), "state.save succeeded");
+
+    st.score = 9999;
+    st.health = 1.0;
+    st.player_pos = vec3(-99.0, -99.0, -99.0);
+    st.player_name = "Corrupted";
+
+    assert(st.load(save_path), "state.load succeeded");
+    assert(st.score == 50, "loaded score == 50");
+    assert(fabs(st.player_pos.x - 10.0) < 0.01, "loaded player_pos.x == 10.0");
+    assert(str_eq(st.player_name, "Lester"), "loaded player_name == Lester");
+
+    assert(profile_frame_ms() >= 0.0 && profile_budget_pct() >= 0.0, "profiler metrics valid");
+    println("PASS: v15C @persist save/load, time-travel rewind & 16.6ms profiler");
+    return 0;
+}

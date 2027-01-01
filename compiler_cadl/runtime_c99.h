@@ -836,4 +836,583 @@ static inline int32_t proc_exec_args(Vec_str args) {
     return rc;
 }
 
+
+// ============================================================================
+// CADL v15A: Monotonic Timers, Aligned SoA Allocator & First-Class Game Math
+// ============================================================================
+#include <math.h>
+#include <time.h>
+
+static inline int64_t time_us(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER _cadl_qpf = {0};
+    if (_cadl_qpf.QuadPart == 0) QueryPerformanceFrequency(&_cadl_qpf);
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return (int64_t)((now.QuadPart * 1000000LL) / _cadl_qpf.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000LL);
+#endif
+}
+
+static inline int64_t time_ms(void) {
+    return time_us() / 1000LL;
+}
+
+static inline float time_now(void) {
+    static int64_t _cadl_t0 = 0;
+    int64_t cur = time_us();
+    if (_cadl_t0 == 0) _cadl_t0 = cur;
+    return (float)((double)(cur - _cadl_t0) * 1e-6);
+}
+
+static inline void *cadl_aligned_alloc(size_t bytes) {
+    if (bytes == 0) bytes = 32;
+    size_t padded = (bytes + 31u) & ~(size_t)31u;
+#if defined(_WIN32) && !defined(__TINYC__)
+    return _aligned_malloc(padded, 32);
+#elif !defined(_WIN32) && !defined(__TINYC__)
+    void *ptr = NULL;
+    if (posix_memalign(&ptr, 32, padded) != 0) return malloc(padded);
+    return ptr;
+#else
+    return malloc(padded);
+#endif
+}
+
+static inline void cadl_aligned_free(void *ptr) {
+    if (!ptr) return;
+#if defined(_WIN32) && !defined(__TINYC__)
+    _aligned_free(ptr);
+#else
+    free(ptr);
+#endif
+}
+
+static inline void *cadl_aligned_realloc(void *old_ptr, size_t old_bytes, size_t new_bytes) {
+    void *np = cadl_aligned_alloc(new_bytes);
+    if (old_ptr && old_bytes > 0) {
+        size_t cp = old_bytes < new_bytes ? old_bytes : new_bytes;
+        memcpy(np, old_ptr, cp);
+        cadl_aligned_free(old_ptr);
+    }
+    return np;
+}
+
+// --- First-Class Game Math Types ---
+typedef struct { float x, y; } cadl_vec2;
+typedef struct { float x, y, z; } cadl_vec3;
+typedef struct { float x, y, z, w; } cadl_vec4;
+typedef struct { float x, y, z, w; } cadl_quat;
+typedef struct { float m[16]; } cadl_mat4;
+
+static inline cadl_vec2 vec2(float x, float y) { cadl_vec2 v = {x, y}; return v; }
+static inline cadl_vec3 vec3(float x, float y, float z) { cadl_vec3 v = {x, y, z}; return v; }
+static inline cadl_vec4 vec4(float x, float y, float z, float w) { cadl_vec4 v = {x, y, z, w}; return v; }
+static inline cadl_quat quat(float x, float y, float z, float w) { cadl_quat q = {x, y, z, w}; return q; }
+
+// vec2 ops
+static inline cadl_vec2 cadl_vec2_add(cadl_vec2 a, cadl_vec2 b) { return vec2(a.x + b.x, a.y + b.y); }
+static inline cadl_vec2 cadl_vec2_sub(cadl_vec2 a, cadl_vec2 b) { return vec2(a.x - b.x, a.y - b.y); }
+static inline cadl_vec2 cadl_vec2_mul(cadl_vec2 a, cadl_vec2 b) { return vec2(a.x * b.x, a.y * b.y); }
+static inline cadl_vec2 cadl_vec2_div(cadl_vec2 a, cadl_vec2 b) { return vec2(a.x / b.x, a.y / b.y); }
+static inline cadl_vec2 cadl_vec2_scale(cadl_vec2 a, float s) { return vec2(a.x * s, a.y * s); }
+static inline cadl_vec2 cadl_vec2_rscale(float s, cadl_vec2 a) { return vec2(s * a.x, s * a.y); }
+static inline cadl_vec2 cadl_vec2_div_s(cadl_vec2 a, float s) { float inv = 1.0f / s; return vec2(a.x * inv, a.y * inv); }
+static inline cadl_vec2 cadl_vec2_neg(cadl_vec2 a) { return vec2(-a.x, -a.y); }
+static inline float cadl_dot_vec2(cadl_vec2 a, cadl_vec2 b) { return a.x * b.x + a.y * b.y; }
+static inline float cadl_length_sq_vec2(cadl_vec2 a) { return a.x * a.x + a.y * a.y; }
+static inline float cadl_length_vec2(cadl_vec2 a) { return sqrtf(a.x * a.x + a.y * a.y); }
+static inline float cadl_distance_vec2(cadl_vec2 a, cadl_vec2 b) { return cadl_length_vec2(cadl_vec2_sub(a, b)); }
+static inline cadl_vec2 cadl_normalize_vec2(cadl_vec2 a) {
+    float l = cadl_length_vec2(a);
+    return l > 1e-8f ? cadl_vec2_scale(a, 1.0f / l) : vec2(0.0f, 0.0f);
+}
+static inline cadl_vec2 cadl_lerp_vec2(cadl_vec2 a, cadl_vec2 b, float t) {
+    return vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+}
+
+// vec3 ops
+static inline cadl_vec3 cadl_vec3_add(cadl_vec3 a, cadl_vec3 b) { return vec3(a.x + b.x, a.y + b.y, a.z + b.z); }
+static inline cadl_vec3 cadl_vec3_sub(cadl_vec3 a, cadl_vec3 b) { return vec3(a.x - b.x, a.y - b.y, a.z - b.z); }
+static inline cadl_vec3 cadl_vec3_mul(cadl_vec3 a, cadl_vec3 b) { return vec3(a.x * b.x, a.y * b.y, a.z * b.z); }
+static inline cadl_vec3 cadl_vec3_div(cadl_vec3 a, cadl_vec3 b) { return vec3(a.x / b.x, a.y / b.y, a.z / b.z); }
+static inline cadl_vec3 cadl_vec3_scale(cadl_vec3 a, float s) { return vec3(a.x * s, a.y * s, a.z * s); }
+static inline cadl_vec3 cadl_vec3_rscale(float s, cadl_vec3 a) { return vec3(s * a.x, s * a.y, s * a.z); }
+static inline cadl_vec3 cadl_vec3_div_s(cadl_vec3 a, float s) { float inv = 1.0f / s; return vec3(a.x * inv, a.y * inv, a.z * inv); }
+static inline cadl_vec3 cadl_vec3_neg(cadl_vec3 a) { return vec3(-a.x, -a.y, -a.z); }
+static inline float cadl_dot_vec3(cadl_vec3 a, cadl_vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static inline cadl_vec3 cadl_cross_vec3(cadl_vec3 a, cadl_vec3 b) {
+    return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+static inline float cadl_length_sq_vec3(cadl_vec3 a) { return a.x * a.x + a.y * a.y + a.z * a.z; }
+static inline float cadl_length_vec3(cadl_vec3 a) { return sqrtf(a.x * a.x + a.y * a.y + a.z * a.z); }
+static inline float cadl_distance_vec3(cadl_vec3 a, cadl_vec3 b) { return cadl_length_vec3(cadl_vec3_sub(a, b)); }
+static inline cadl_vec3 cadl_normalize_vec3(cadl_vec3 a) {
+    float l = cadl_length_vec3(a);
+    return l > 1e-8f ? cadl_vec3_scale(a, 1.0f / l) : vec3(0.0f, 0.0f, 0.0f);
+}
+static inline cadl_vec3 cadl_lerp_vec3(cadl_vec3 a, cadl_vec3 b, float t) {
+    return vec3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+}
+
+// vec4 ops
+static inline cadl_vec4 cadl_vec4_add(cadl_vec4 a, cadl_vec4 b) { return vec4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w); }
+static inline cadl_vec4 cadl_vec4_sub(cadl_vec4 a, cadl_vec4 b) { return vec4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w); }
+static inline cadl_vec4 cadl_vec4_mul(cadl_vec4 a, cadl_vec4 b) { return vec4(a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w); }
+static inline cadl_vec4 cadl_vec4_div(cadl_vec4 a, cadl_vec4 b) { return vec4(a.x / b.x, a.y / b.y, a.z / b.z, a.w / b.w); }
+static inline cadl_vec4 cadl_vec4_scale(cadl_vec4 a, float s) { return vec4(a.x * s, a.y * s, a.z * s, a.w * s); }
+static inline cadl_vec4 cadl_vec4_rscale(float s, cadl_vec4 a) { return vec4(s * a.x, s * a.y, s * a.z, s * a.w); }
+static inline cadl_vec4 cadl_vec4_div_s(cadl_vec4 a, float s) { float inv = 1.0f / s; return vec4(a.x * inv, a.y * inv, a.z * inv, a.w * inv); }
+static inline cadl_vec4 cadl_vec4_neg(cadl_vec4 a) { return vec4(-a.x, -a.y, -a.z, -a.w); }
+static inline float cadl_dot_vec4(cadl_vec4 a, cadl_vec4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+static inline float cadl_length_sq_vec4(cadl_vec4 a) { return a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w; }
+static inline float cadl_length_vec4(cadl_vec4 a) { return sqrtf(cadl_length_sq_vec4(a)); }
+static inline float cadl_distance_vec4(cadl_vec4 a, cadl_vec4 b) { return cadl_length_vec4(cadl_vec4_sub(a, b)); }
+static inline cadl_vec4 cadl_normalize_vec4(cadl_vec4 a) {
+    float l = cadl_length_vec4(a);
+    return l > 1e-8f ? cadl_vec4_scale(a, 1.0f / l) : vec4(0.0f, 0.0f, 0.0f, 0.0f);
+}
+static inline cadl_vec4 cadl_lerp_vec4(cadl_vec4 a, cadl_vec4 b, float t) {
+    return vec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
+}
+
+// scalar lerp & clamp
+static inline float cadl_lerp_f32(float a, float b, float t) { return a + (b - a) * t; }
+static inline float cadl_clamp_f32(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
+
+// quat ops
+static inline cadl_quat quat_identity(void) { return quat(0.0f, 0.0f, 0.0f, 1.0f); }
+static inline cadl_quat quat_from_axis_angle(cadl_vec3 axis, float rad) {
+    cadl_vec3 n = cadl_normalize_vec3(axis);
+    float half = rad * 0.5f;
+    float s = sinf(half);
+    return quat(n.x * s, n.y * s, n.z * s, cosf(half));
+}
+static inline cadl_quat cadl_normalize_quat(cadl_quat q) {
+    float l = sqrtf(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w);
+    if (l <= 1e-8f) return quat_identity();
+    float inv = 1.0f / l;
+    return quat(q.x * inv, q.y * inv, q.z * inv, q.w * inv);
+}
+static inline cadl_quat cadl_quat_mul(cadl_quat a, cadl_quat b) {
+    return quat(
+        a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+        a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+        a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w,
+        a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z
+    );
+}
+static inline cadl_vec3 cadl_quat_rotate_vec3(cadl_quat q, cadl_vec3 v) {
+    cadl_vec3 u = vec3(q.x, q.y, q.z);
+    cadl_vec3 t = cadl_vec3_scale(cadl_cross_vec3(u, v), 2.0f);
+    return cadl_vec3_add(cadl_vec3_add(v, cadl_vec3_scale(t, q.w)), cadl_cross_vec3(u, t));
+}
+static inline cadl_quat cadl_lerp_quat(cadl_quat a, cadl_quat b, float t) {
+    return cadl_normalize_quat(quat(a.x + (b.x - a.x)*t, a.y + (b.y - a.y)*t, a.z + (b.z - a.z)*t, a.w + (b.w - a.w)*t));
+}
+
+// mat4 ops (column-major OpenGL convention)
+static inline cadl_mat4 mat4_identity(void) {
+    cadl_mat4 r; memset(&r, 0, sizeof(r));
+    r.m[0] = 1.0f; r.m[5] = 1.0f; r.m[10] = 1.0f; r.m[15] = 1.0f;
+    return r;
+}
+static inline cadl_mat4 mat4_translate(cadl_vec3 v) {
+    cadl_mat4 r = mat4_identity();
+    r.m[12] = v.x; r.m[13] = v.y; r.m[14] = v.z;
+    return r;
+}
+static inline cadl_mat4 mat4_scale(cadl_vec3 v) {
+    cadl_mat4 r = mat4_identity();
+    r.m[0] = v.x; r.m[5] = v.y; r.m[10] = v.z;
+    return r;
+}
+static inline cadl_mat4 mat4_rotate_y(float rad) {
+    cadl_mat4 r = mat4_identity();
+    float c = cosf(rad), s = sinf(rad);
+    r.m[0] = c; r.m[2] = -s; r.m[8] = s; r.m[10] = c;
+    return r;
+}
+static inline cadl_mat4 mat4_perspective(float fov_rad, float aspect, float near_z, float far_z) {
+    cadl_mat4 r; memset(&r, 0, sizeof(r));
+    float f = 1.0f / tanf(fov_rad * 0.5f);
+    r.m[0] = f / aspect;
+    r.m[5] = f;
+    r.m[10] = (far_z + near_z) / (near_z - far_z);
+    r.m[11] = -1.0f;
+    r.m[14] = (2.0f * far_z * near_z) / (near_z - far_z);
+    return r;
+}
+static inline cadl_mat4 cadl_mat4_mul(cadl_mat4 a, cadl_mat4 b) {
+    cadl_mat4 r;
+    for (int col = 0; col < 4; col++) {
+        for (int row = 0; row < 4; row++) {
+            r.m[col*4 + row] =
+                a.m[0*4 + row] * b.m[col*4 + 0] +
+                a.m[1*4 + row] * b.m[col*4 + 1] +
+                a.m[2*4 + row] * b.m[col*4 + 2] +
+                a.m[3*4 + row] * b.m[col*4 + 3];
+        }
+    }
+    return r;
+}
+static inline cadl_vec4 cadl_mat4_mul_vec4(cadl_mat4 a, cadl_vec4 v) {
+    return vec4(
+        a.m[0]*v.x + a.m[4]*v.y + a.m[8]*v.z  + a.m[12]*v.w,
+        a.m[1]*v.x + a.m[5]*v.y + a.m[9]*v.z  + a.m[13]*v.w,
+        a.m[2]*v.x + a.m[6]*v.y + a.m[10]*v.z + a.m[14]*v.w,
+        a.m[3]*v.x + a.m[7]*v.y + a.m[11]*v.z + a.m[15]*v.w
+    );
+}
+
+// print / println for math types
+static inline void print_vec2(cadl_vec2 v) { printf("vec2(%.4g, %.4g)", v.x, v.y); }
+static inline void println_vec2(cadl_vec2 v) { printf("vec2(%.4g, %.4g)\n", v.x, v.y); }
+static inline void print_vec3(cadl_vec3 v) { printf("vec3(%.4g, %.4g, %.4g)", v.x, v.y, v.z); }
+static inline void println_vec3(cadl_vec3 v) { printf("vec3(%.4g, %.4g, %.4g)\n", v.x, v.y, v.z); }
+static inline void print_vec4(cadl_vec4 v) { printf("vec4(%.4g, %.4g, %.4g, %.4g)", v.x, v.y, v.z, v.w); }
+static inline void println_vec4(cadl_vec4 v) { printf("vec4(%.4g, %.4g, %.4g, %.4g)\n", v.x, v.y, v.z, v.w); }
+static inline void print_quat(cadl_quat q) { printf("quat(%.4g, %.4g, %.4g, %.4g)", q.x, q.y, q.z, q.w); }
+static inline void println_quat(cadl_quat q) { printf("quat(%.4g, %.4g, %.4g, %.4g)\n", q.x, q.y, q.z, q.w); }
+
+
+// --- CADL v15B Unified CPU+GPU Shader Runtime Hooks ---
+// When cadl-gfx is linked (CADL_GFX_H included), delegates directly to live OpenGL 3.3 / WebGL2
+// shader compilation + hot-reload cache + glUniform*. In standalone/headless builds, caches
+// compiled shader entries and tracks typed uniform uploads for deterministic testing.
+#ifndef CADL_GFX_UNIFIED_SHADERS_DEFINED
+#define CADL_GFX_UNIFIED_SHADERS_DEFINED
+typedef struct {
+    const char *name;
+    const char *vert_src;
+    const char *frag_src;
+    int32_t handle;
+    int32_t reload_count;
+} _CadlUnifiedShaderSlot;
+
+static _CadlUnifiedShaderSlot _cadl_shader_slots[64];
+static int32_t _cadl_shader_slot_count = 0;
+static int32_t _cadl_shader_uniform_uploads = 0;
+static const char *_cadl_last_shader_name = "";
+
+static inline int32_t cadl_gfx_use_unified_shader(const char *name, const char *vert_src, const char *frag_src) {
+    _cadl_last_shader_name = name ? name : "";
+#ifdef CADL_GFX_H
+    return gfx_use_unified_shader(name, vert_src, frag_src);
+#else
+    for (int32_t i = 0; i < _cadl_shader_slot_count; i++) {
+        if (strcmp(_cadl_shader_slots[i].name, name) == 0) {
+            if (_cadl_shader_slots[i].vert_src != vert_src || _cadl_shader_slots[i].frag_src != frag_src) {
+                _cadl_shader_slots[i].vert_src = vert_src;
+                _cadl_shader_slots[i].frag_src = frag_src;
+                _cadl_shader_slots[i].reload_count++;
+            }
+            return _cadl_shader_slots[i].handle;
+        }
+    }
+    if (_cadl_shader_slot_count < 64) {
+        int32_t idx = _cadl_shader_slot_count++;
+        _cadl_shader_slots[idx].name = name;
+        _cadl_shader_slots[idx].vert_src = vert_src;
+        _cadl_shader_slots[idx].frag_src = frag_src;
+        _cadl_shader_slots[idx].handle = idx + 1;
+        _cadl_shader_slots[idx].reload_count = 0;
+        return idx + 1;
+    }
+    return 0;
+#endif
+}
+
+static inline void cadl_gfx_uniform_f32(int32_t prog, const char *uname, float v) {
+    _cadl_shader_uniform_uploads++;
+#ifdef CADL_GFX_H
+    gfx_uniform_f32(prog, uname, v);
+#else
+    (void)prog; (void)uname; (void)v;
+#endif
+}
+static inline void cadl_gfx_uniform_i32(int32_t prog, const char *uname, int32_t v) {
+    _cadl_shader_uniform_uploads++;
+#ifdef CADL_GFX_H
+    gfx_uniform_i32(prog, uname, v);
+#else
+    (void)prog; (void)uname; (void)v;
+#endif
+}
+static inline void cadl_gfx_uniform_vec2(int32_t prog, const char *uname, cadl_vec2 v) {
+    _cadl_shader_uniform_uploads++;
+#ifdef CADL_GFX_H
+    gfx_uniform_vec2(prog, uname, v.x, v.y);
+#else
+    (void)prog; (void)uname; (void)v;
+#endif
+}
+static inline void cadl_gfx_uniform_vec3(int32_t prog, const char *uname, cadl_vec3 v) {
+    _cadl_shader_uniform_uploads++;
+#ifdef CADL_GFX_H
+    gfx_uniform_vec3(prog, uname, v.x, v.y, v.z);
+#else
+    (void)prog; (void)uname; (void)v;
+#endif
+}
+static inline void cadl_gfx_uniform_vec4(int32_t prog, const char *uname, cadl_vec4 v) {
+    _cadl_shader_uniform_uploads++;
+#ifdef CADL_GFX_H
+    gfx_uniform_vec4(prog, uname, v.x, v.y, v.z, v.w);
+#else
+    (void)prog; (void)uname; (void)v;
+#endif
+}
+static inline void cadl_gfx_uniform_mat4(int32_t prog, const char *uname, cadl_mat4 m) {
+    _cadl_shader_uniform_uploads++;
+#ifdef CADL_GFX_H
+    gfx_uniform_mat4(prog, uname, m.m);
+#else
+    (void)prog; (void)uname; (void)m;
+#endif
+}
+static inline int32_t shader_uniform_uploads(void) { return _cadl_shader_uniform_uploads; }
+static inline const char *shader_last_bound(void) { return _cadl_last_shader_name; }
+#endif
+
+
+// --- CADL v15C: @persist Field-Tagged Binary Serialization, Time-Travel Ring Buffer & Profiler ---
+#define CADL_PERSIST_MAGIC 0x314C5043u /* "CPL1" */
+#define CADL_PTAG_I32  1u
+#define CADL_PTAG_I64  2u
+#define CADL_PTAG_F32  3u
+#define CADL_PTAG_F64  4u
+#define CADL_PTAG_BOOL 5u
+#define CADL_PTAG_VEC2 6u
+#define CADL_PTAG_VEC3 7u
+#define CADL_PTAG_VEC4 8u
+#define CADL_PTAG_QUAT 9u
+#define CADL_PTAG_MAT4 10u
+#define CADL_PTAG_STR  11u
+
+static inline uint32_t cadl_fnv1a(const char *s) {
+    uint32_t h = 2166136261u;
+    if (!s) return h;
+    while (*s) {
+        h ^= (uint8_t)(*s++);
+        h *= 16777619u;
+    }
+    return h;
+}
+
+typedef struct {
+    uint8_t *data;
+    int32_t len;
+    int32_t cap;
+} CadlPersistBuf;
+
+static inline void cadl_pbuf_init(CadlPersistBuf *b) {
+    b->cap = 256;
+    b->len = 0;
+    b->data = (uint8_t*)malloc((size_t)b->cap);
+}
+
+static inline void cadl_pbuf_reserve(CadlPersistBuf *b, int32_t extra) {
+    if (b->len + extra <= b->cap) return;
+    int32_t nc = b->cap ? b->cap * 2 : 256;
+    while (nc < b->len + extra) nc *= 2;
+    b->data = (uint8_t*)realloc(b->data, (size_t)nc);
+    b->cap = nc;
+}
+
+static inline void cadl_pbuf_write_raw(CadlPersistBuf *b, const void *src, int32_t sz) {
+    if (sz <= 0) return;
+    cadl_pbuf_reserve(b, sz);
+    memcpy(b->data + b->len, src, (size_t)sz);
+    b->len += sz;
+}
+
+static inline void cadl_pbuf_write_header(CadlPersistBuf *b, uint32_t field_count) {
+    uint32_t magic = CADL_PERSIST_MAGIC;
+    cadl_pbuf_write_raw(b, &magic, 4);
+    cadl_pbuf_write_raw(b, &field_count, 4);
+}
+
+static inline void cadl_pbuf_write_field(CadlPersistBuf *b, const char *name, uint8_t tag, const void *val, uint32_t sz) {
+    uint32_t h = cadl_fnv1a(name);
+    cadl_pbuf_write_raw(b, &h, 4);
+    cadl_pbuf_write_raw(b, &tag, 1);
+    cadl_pbuf_write_raw(b, &sz, 4);
+    cadl_pbuf_write_raw(b, val, (int32_t)sz);
+}
+
+static inline void cadl_pbuf_write_str_field(CadlPersistBuf *b, const char *name, const char *s) {
+    const char *src = s ? s : "";
+    uint32_t slen = (uint32_t)strlen(src);
+    cadl_pbuf_write_field(b, name, CADL_PTAG_STR, src, slen);
+}
+
+static inline bool cadl_pbuf_save_file(const CadlPersistBuf *b, const char *path) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    size_t w = fwrite(b->data, 1, (size_t)b->len, f);
+    fclose(f);
+    return (int32_t)w == b->len;
+}
+
+static inline uint8_t *cadl_pbuf_load_file(const char *path, int32_t *out_len) {
+    *out_len = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0) { fclose(f); return NULL; }
+    uint8_t *buf = (uint8_t*)malloc((size_t)sz);
+    if (!buf) { fclose(f); return NULL; }
+    size_t r = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    *out_len = (int32_t)r;
+    return buf;
+}
+
+#define CADL_PERSIST_RING_CAP 256
+typedef struct {
+    uint8_t *blobs[CADL_PERSIST_RING_CAP];
+    int32_t lens[CADL_PERSIST_RING_CAP];
+    int32_t head;  /* next write slot */
+    int32_t count; /* active snapshots <= CAP */
+} CadlPersistRing;
+
+static inline int32_t cadl_pring_push(CadlPersistRing *r, uint8_t *blob, int32_t len) {
+    if (r->blobs[r->head]) free(r->blobs[r->head]);
+    r->blobs[r->head] = blob;
+    r->lens[r->head] = len;
+    r->head = (r->head + 1) % CADL_PERSIST_RING_CAP;
+    if (r->count < CADL_PERSIST_RING_CAP) r->count++;
+    return r->count;
+}
+
+static inline const uint8_t *cadl_pring_rewind(CadlPersistRing *r, int32_t steps, int32_t *out_len) {
+    if (r->count <= 0) { *out_len = 0; return NULL; }
+    if (steps < 1) steps = 1;
+    if (steps > r->count) steps = r->count;
+    int32_t idx = (r->head - steps + CADL_PERSIST_RING_CAP) % CADL_PERSIST_RING_CAP;
+    /* Drop future snapshots after rewind point so new frames branch cleanly */
+    int32_t keep = r->count - steps + 1;
+    r->head = (idx + 1) % CADL_PERSIST_RING_CAP;
+    r->count = keep;
+    *out_len = r->lens[idx];
+    return r->blobs[idx];
+}
+
+static inline void cadl_pring_clear(CadlPersistRing *r) {
+    for (int32_t i = 0; i < CADL_PERSIST_RING_CAP; i++) {
+        if (r->blobs[i]) { free(r->blobs[i]); r->blobs[i] = NULL; r->lens[i] = 0; }
+    }
+    r->head = 0;
+    r->count = 0;
+}
+
+// --- CADL v15C: Built-in Frame & Zone Profiler (16.6 ms / 60 FPS Budget) ---
+#define CADL_PROF_MAX_ZONES 32
+typedef struct {
+    const char *name;
+    int64_t start_us;
+    int64_t total_us;
+    int64_t last_us;
+    int64_t max_us;
+    int32_t calls;
+} CadlProfZone;
+
+static CadlProfZone _cadl_prof_zones[CADL_PROF_MAX_ZONES];
+static int32_t _cadl_prof_zone_count = 0;
+static int64_t _cadl_prof_frame_start = 0;
+static int64_t _cadl_prof_frame_last_us = 0;
+static int64_t _cadl_prof_frame_total_us = 0;
+static int64_t _cadl_prof_frame_max_us = 0;
+static int32_t _cadl_prof_frames = 0;
+
+static inline int32_t _cadl_prof_find_zone(const char *name) {
+    for (int32_t i = 0; i < _cadl_prof_zone_count; i++) {
+        if (strcmp(_cadl_prof_zones[i].name, name) == 0) return i;
+    }
+    if (_cadl_prof_zone_count < CADL_PROF_MAX_ZONES) {
+        int32_t idx = _cadl_prof_zone_count++;
+        _cadl_prof_zones[idx].name = name;
+        _cadl_prof_zones[idx].start_us = 0;
+        _cadl_prof_zones[idx].total_us = 0;
+        _cadl_prof_zones[idx].last_us = 0;
+        _cadl_prof_zones[idx].max_us = 0;
+        _cadl_prof_zones[idx].calls = 0;
+        return idx;
+    }
+    return -1;
+}
+
+static inline void profile_frame_begin(void) {
+    _cadl_prof_frame_start = time_us();
+}
+
+static inline void profile_frame_end(void) {
+    if (_cadl_prof_frame_start > 0) {
+        int64_t dt = time_us() - _cadl_prof_frame_start;
+        if (dt < 0) dt = 0;
+        _cadl_prof_frame_last_us = dt;
+        _cadl_prof_frame_total_us += dt;
+        if (dt > _cadl_prof_frame_max_us) _cadl_prof_frame_max_us = dt;
+        _cadl_prof_frames++;
+#if defined(CADL_PROFILE) && defined(CADL_GFX_H)
+        const char *znames[CADL_PROF_MAX_ZONES];
+        float zms[CADL_PROF_MAX_ZONES];
+        for (int32_t i = 0; i < _cadl_prof_zone_count; i++) {
+            znames[i] = _cadl_prof_zones[i].name;
+            zms[i] = (float)_cadl_prof_zones[i].last_us / 1000.0f;
+        }
+        gfx_draw_profile_hud((float)dt / 1000.0f, _cadl_prof_zone_count, znames, zms);
+#endif
+    }
+}
+
+static inline void profile_zone_begin(const char *name) {
+    int32_t idx = _cadl_prof_find_zone(name);
+    if (idx >= 0) _cadl_prof_zones[idx].start_us = time_us();
+}
+
+static inline void profile_zone_end(const char *name) {
+    int32_t idx = _cadl_prof_find_zone(name);
+    if (idx >= 0 && _cadl_prof_zones[idx].start_us > 0) {
+        int64_t dt = time_us() - _cadl_prof_zones[idx].start_us;
+        if (dt < 0) dt = 0;
+        _cadl_prof_zones[idx].last_us = dt;
+        _cadl_prof_zones[idx].total_us += dt;
+        if (dt > _cadl_prof_zones[idx].max_us) _cadl_prof_zones[idx].max_us = dt;
+        _cadl_prof_zones[idx].calls++;
+    }
+}
+
+static inline float profile_frame_ms(void) {
+    return (float)_cadl_prof_frame_last_us / 1000.0f;
+}
+
+static inline float profile_budget_pct(void) {
+    return (profile_frame_ms() / 16.6667f) * 100.0f;
+}
+
+static inline void profile_report(void) {
+    if (_cadl_prof_frames == 0 && _cadl_prof_zone_count == 0) return;
+    double avg_frame_ms = _cadl_prof_frames > 0 ? ((double)_cadl_prof_frame_total_us / (double)_cadl_prof_frames) / 1000.0 : 0.0;
+    double max_frame_ms = (double)_cadl_prof_frame_max_us / 1000.0;
+    double pct = (avg_frame_ms / 16.6667) * 100.0;
+    printf("[cadl-profile] 16.6ms Frame Budget | frames=%d | avg=%.3f ms (%.1f%%) | max=%.3f ms\n",
+           _cadl_prof_frames, avg_frame_ms, pct, max_frame_ms);
+    for (int32_t i = 0; i < _cadl_prof_zone_count; i++) {
+        CadlProfZone *z = &_cadl_prof_zones[i];
+        double z_avg = z->calls > 0 ? ((double)z->total_us / (double)z->calls) / 1000.0 : 0.0;
+        double z_max = (double)z->max_us / 1000.0;
+        double z_pct = (z_avg / 16.6667) * 100.0;
+        printf("  zone %-18s | calls=%-5d | avg=%.3f ms (%.1f%%) | max=%.3f ms\n",
+               z->name, z->calls, z_avg, z_pct, z_max);
+    }
+    fflush(stdout);
+}
+
 #endif // CADL_V13_RUNTIME_C99_H

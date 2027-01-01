@@ -1,0 +1,8 @@
+[package]
+name = "sunlit_meadow_v2"
+version = "15.0.0"
+edition = "2026"
+entry = "sunlit_meadow_v2.cadl"
+
+[dependencies]
+cadl-gfx = { path = "../../packages/cadl-gfx" }

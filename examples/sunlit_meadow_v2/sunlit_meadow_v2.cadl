@@ -1,0 +1,323 @@
+// Sunlit Meadow v2: Crystal Dash — CADL v15.0.0 Flagship Showcase
+// Combines ALL v15 pillars in one unified .cadl program:
+//   1. v15A: First-class vec2/vec3/vec4/mat4 math + 100,000 auto-SIMD soa_pool<MeadowParticle>
+//            (fireflies, wind streaks & crystal shatter bursts)
+//   2. v15B: Unified @vertex/@fragment CADL-to-GLSL shaders (Sky, Water, Crystal)
+//            compiling to both GLSL 330 core (Desktop) and GLSL ES 300 (WebGL2 --web)
+//   3. v15C: @persist MeadowState with instant save/load, DLL hot-reload glue,
+//            hold-Backspace live time-travel rewind, #line mapping & --profile 16.6ms HUD
+
+// ============================================================================
+// 1. Auto-SIMD SoA 100,000-Particle System (Fireflies, Wind Streaks, Shatters)
+// ============================================================================
+soa struct MeadowParticle {
+    pos: vec3,
+    vel: vec3,
+    color: vec3,
+    life: f32,
+    size: f32,
+    kind: i32
+}
+
+// ============================================================================
+// 2. Unified CPU + GPU Shaders (Sky, Water, Crystal)
+// ============================================================================
+struct Vertex3D {
+    pos: vec3,
+    normal: vec3,
+    uv: vec2
+}
+
+struct SkyVarying {
+    clip_pos: vec4,
+    world_dir: vec3
+}
+
+struct SkyUniforms {
+    view_proj: mat4,
+    zenith_col: vec3,
+    horizon_col: vec3,
+    sun_dir: vec3,
+    time: f32
+}
+
+@vertex
+fn sky_vert(v: Vertex3D, u: SkyUniforms) -> SkyVarying {
+    let dir = normalize(v.pos);
+    return SkyVarying {
+        clip_pos: u.view_proj * vec4(v.pos.x, v.pos.y, v.pos.z, 1.0),
+        world_dir: dir
+    };
+}
+
+@fragment
+fn sky_frag(inp: SkyVarying, u: SkyUniforms) -> vec4 {
+    let d = normalize(inp.world_dir);
+    let h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+    let base = lerp(u.horizon_col, u.zenith_col, h);
+    let sun_dot = clamp(dot(d, normalize(u.sun_dir)), 0.0, 1.0);
+    let glow = pow(sun_dot, 24.0) * 0.85;
+    let col = base + vec3(1.0, 0.92, 0.72) * glow;
+    return vec4(col.x, col.y, col.z, 1.0);
+}
+
+shader MeadowSkyShader {
+    vertex: sky_vert,
+    fragment: sky_frag
+}
+
+struct WaterVarying {
+    clip_pos: vec4,
+    world_pos: vec3,
+    world_normal: vec3
+}
+
+struct WaterUniforms {
+    mvp: mat4,
+    deep_col: vec3,
+    shallow_col: vec3,
+    sun_dir: vec3,
+    time: f32,
+    wave_amp: f32
+}
+
+@vertex
+fn water_vert(v: Vertex3D, u: WaterUniforms) -> WaterVarying {
+    let w1 = sin(v.pos.x * 0.65 + u.time * 2.1) * u.wave_amp;
+    let w2 = cos(v.pos.z * 0.55 - u.time * 1.7) * u.wave_amp;
+    let displaced = vec3(v.pos.x, v.pos.y + w1 + w2, v.pos.z);
+    let n = normalize(vec3(v.normal.x - w1 * 0.4, v.normal.y, v.normal.z - w2 * 0.4));
+    return WaterVarying {
+        clip_pos: u.mvp * vec4(displaced.x, displaced.y, displaced.z, 1.0),
+        world_pos: displaced,
+        world_normal: n
+    };
+}
+
+@fragment
+fn water_frag(inp: WaterVarying, u: WaterUniforms) -> vec4 {
+    let n = normalize(inp.world_normal);
+    let l = normalize(u.sun_dir);
+    let ndl = clamp(dot(n, l), 0.2, 1.0);
+    let foam = clamp(inp.world_pos.y * 2.5 + 0.35, 0.0, 1.0);
+    let tint = lerp(u.deep_col, u.shallow_col, foam) * ndl;
+    return vec4(tint.x, tint.y, tint.z, 0.88);
+}
+
+shader MeadowWaterShader {
+    vertex: water_vert,
+    fragment: water_frag
+}
+
+struct CrystalVarying {
+    clip_pos: vec4,
+    world_normal: vec3,
+    uv: vec2
+}
+
+struct CrystalUniforms {
+    mvp: mat4,
+    base_col: vec3,
+    rim_col: vec3,
+    sun_dir: vec3,
+    pulse_time: f32
+}
+
+@vertex
+fn crystal_vert(v: Vertex3D, u: CrystalUniforms) -> CrystalVarying {
+    let bob = sin(u.pulse_time * 3.0) * 0.18;
+    let p = vec4(v.pos.x, v.pos.y + bob, v.pos.z, 1.0);
+    return CrystalVarying {
+        clip_pos: u.mvp * p,
+        world_normal: normalize(v.normal),
+        uv: v.uv
+    };
+}
+
+@fragment
+fn crystal_frag(inp: CrystalVarying, u: CrystalUniforms) -> vec4 {
+    let n = normalize(inp.world_normal);
+    let l = normalize(u.sun_dir);
+    let ndl = clamp(dot(n, l), 0.25, 1.0);
+    let pulse = 0.65 + 0.35 * sin(u.pulse_time * 4.5);
+    let rim = (1.0 - ndl) * pulse;
+    let col = u.base_col * ndl + u.rim_col * rim;
+    return vec4(col.x, col.y, col.z, 1.0);
+}
+
+shader CrystalShader {
+    vertex: crystal_vert,
+    fragment: crystal_frag
+}
+
+// ============================================================================
+// 3. @persist Hot-Reloadable & Time-Travel Rewindable Game State
+// ============================================================================
+@persist
+struct MeadowState {
+    player_pos: vec3,
+    player_vel: vec3,
+    yaw: f32,
+    score: i32,
+    crystals_left: i32,
+    stamina: f32,
+    time_sec: f32,
+    frame_num: i32,
+    rewinding: bool,
+    player_name: str
+}
+
+fn spawn_meadow_particles(ps: soa_pool<MeadowParticle>, count: i32) {
+    for i in 0..count {
+        let k = i % 3;
+        let fi = ((i % 1000) as f32) * 0.05;
+        let fz = (((i / 1000) % 100) as f32) * 0.45 - 22.0;
+        if k == 0 {
+            // Fireflies (warm gold)
+            ps.push(MeadowParticle {
+                pos: vec3(fi - 25.0, 1.2 + (fi * 0.08), fz),
+                vel: vec3(0.35, 0.15, -0.25),
+                color: vec3(1.0, 0.88, 0.35),
+                life: 8.0,
+                size: 0.12,
+                kind: 0
+            });
+        } else if k == 1 {
+            // Wind streaks (crisp sunlit white-cyan)
+            ps.push(MeadowParticle {
+                pos: vec3(fi - 25.0, 3.0 + (fi * 0.05), fz),
+                vel: vec3(4.5, -0.05, 0.8),
+                color: vec3(0.85, 0.96, 1.0),
+                life: 5.0,
+                size: 0.08,
+                kind: 1
+            });
+        } else {
+            // Crystal shatter sparks (vivid cyan/magenta)
+            ps.push(MeadowParticle {
+                pos: vec3(fi - 25.0, 2.0, fz),
+                vel: vec3(1.8, 3.2, -1.4),
+                color: vec3(0.25, 0.92, 1.0),
+                life: 3.5,
+                size: 0.15,
+                kind: 2
+            });
+        }
+    }
+}
+
+fn step_meadow_particles(ps: soa_pool<MeadowParticle>, dt: f32, wind_x: f32) -> f32 {
+    let accel = vec3(wind_x * dt, -1.8 * dt, 0.15 * dt);
+    for pt in ps {
+        pt.vel = pt.vel + accel;
+        pt.pos = pt.pos + pt.vel * dt;
+        pt.life = pt.life - dt;
+    }
+    return ps.life[0];
+}
+
+fn main() -> i32 {
+    let particle_count: i32 = 100000;
+    let ps = soa_pool<MeadowParticle>(particle_count);
+    spawn_meadow_particles(ps, particle_count);
+
+    let st = MeadowState {
+        player_pos: vec3(0.0, 1.5, 0.0),
+        player_vel: vec3(6.0, 0.0, -3.0),
+        yaw: 0.25,
+        score: 0,
+        crystals_left: 12,
+        stamina: 100.0,
+        time_sec: 0.0,
+        frame_num: 0,
+        rewinding: false,
+        player_name: "CrystalDasher"
+    };
+
+    let dt: f32 = 0.0166;
+    let sun = normalize(vec3(0.55, 0.72, -0.42));
+    let vp = mat4_translate(vec3(0.0, -2.0, -14.0));
+
+    // Simulate 30 frames of 100,000 SoA particles + 3 unified shaders + @persist snapshots
+    let t0 = time_us();
+    for f in 0..30 {
+        profile_frame_begin();
+
+        // 1. Snapshot @persist state for live hold-Backspace rewind
+        profile_zone_begin("rewind_snap");
+        st.snapshot();
+        profile_zone_end("rewind_snap");
+
+        // 2. Advance player & collect a crystal on frame 15
+        st.player_pos = st.player_pos + st.player_vel * dt;
+        st.time_sec = st.time_sec + dt;
+        st.frame_num = st.frame_num + 1;
+        if st.frame_num == 15 {
+            st.score = st.score + 250;
+            st.crystals_left = st.crystals_left - 1;
+        }
+
+        // 3. Auto-SIMD 100,000-particle update
+        profile_zone_begin("particles");
+        let _p_chk = step_meadow_particles(ps, dt, 1.25);
+        profile_zone_end("particles");
+
+        // 4. Bind all 3 CADL-authored unified shaders with compile-time validated uniforms
+        profile_zone_begin("shaders");
+        let sky_u = SkyUniforms {
+            view_proj: vp,
+            zenith_col: vec3(0.14, 0.42, 0.88),
+            horizon_col: vec3(0.76, 0.89, 0.98),
+            sun_dir: sun,
+            time: st.time_sec
+        };
+        gfx.use_shader(MeadowSkyShader, sky_u);
+
+        let water_u = WaterUniforms {
+            mvp: vp,
+            deep_col: vec3(0.04, 0.24, 0.46),
+            shallow_col: vec3(0.18, 0.68, 0.78),
+            sun_dir: sun,
+            time: st.time_sec,
+            wave_amp: 0.14
+        };
+        gfx.use_shader(MeadowWaterShader, water_u);
+
+        let cry_u = CrystalUniforms {
+            mvp: vp,
+            base_col: vec3(0.22, 0.85, 1.0),
+            rim_col: vec3(0.95, 0.55, 1.0),
+            sun_dir: sun,
+            pulse_time: st.time_sec
+        };
+        gfx.use_shader(CrystalShader, cry_u);
+        profile_zone_end("shaders");
+
+        profile_frame_end();
+    }
+    let sim_ms = ((time_us() - t0) as f32) / 1000.0;
+
+    assert(st.frame_num == 30 && st.score == 250 && st.crystals_left == 11, "30-frame state");
+    assert(ps.len == 100000, "100,000 SoA particles active");
+
+    // 5. Hold-Backspace Live Time-Travel Rewind (scrub 20 frames backward past crystal pickup!)
+    let ok_rw = st.rewind(20);
+    assert(ok_rw, "hold-Backspace rewind succeeded");
+    assert(st.frame_num == 10 && st.score == 0 && st.crystals_left == 12, "rewound cleanly before crystal pickup");
+
+    // 6. Instant binary quick-save & quick-load
+    let save_file = path_join(fs_temp_dir(), "sunlit_meadow_v2_save.bin");
+    assert(st.save(save_file), "F5 quick-save");
+    st.score = 99999;
+    assert(st.load(save_file), "F9 quick-load");
+    assert(st.score == 0 && st.frame_num == 10, "F9 restored exact saved state");
+
+    // 7. Verify both Desktop GLSL 330 core and WebGL2 GLSL ES 300 were generated for all 3 shaders
+    assert(str_contains(shader_frag_glsl330(MeadowSkyShader), "#version 330 core"), "Sky GLSL 330");
+    assert(str_contains(shader_vert_es300(MeadowWaterShader), "#version 300 es"), "Water GLSL ES 300");
+    assert(str_contains(shader_frag_es300(CrystalShader), "precision highp float;"), "Crystal GLSL ES 300");
+
+    ps.release();
+    println(str_concat("PASS: Sunlit Meadow v2 (100k SoA particles x 30 frames in ", str_concat(to_str(sim_ms as i32), " ms, 3 unified shaders, @persist rewind & --profile)")));
+    return 0;
+}

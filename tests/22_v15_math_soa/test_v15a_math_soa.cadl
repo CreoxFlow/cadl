@@ -1,0 +1,95 @@
+// CADL v15A Comprehensive Test: First-Class Math, Swizzling, Timers & Auto-SIMD SoA
+
+soa struct Particle {
+    pos: vec3,
+    vel: vec3,
+    life: f32,
+    tag: i32
+}
+
+fn main() -> i32 {
+    let t0 = time_us();
+
+    // 1. First-class vec2/vec3/vec4 + operators + swizzling
+    let a = vec3(1.0, 2.0, 3.0);
+    let b = vec3(4.0, 5.0, 6.0);
+    let c = a + b * 2.0; // (9, 12, 15)
+    assert(fabs(c.x - 9.0) < 0.001, "vec3 add/scale x");
+    assert(fabs(c.y - 12.0) < 0.001, "vec3 add/scale y");
+    assert(fabs(c.z - 15.0) < 0.001, "vec3 add/scale z");
+
+    let xz = c.xz; // vec2(9, 15)
+    assert(fabs(xz.x - 9.0) < 0.001 && fabs(xz.y - 15.0) < 0.001, "swizzle .xz");
+
+    let rev = a.zyx; // vec3(3, 2, 1)
+    assert(fabs(rev.x - 3.0) < 0.001 && fabs(rev.z - 1.0) < 0.001, "swizzle .zyx");
+
+    let col = vec4(0.2, 0.4, 0.8, 1.0);
+    let rgb = col.rgb;
+    assert(fabs(rgb.r - 0.2) < 0.001 && fabs(rgb.b - 0.8) < 0.001, "swizzle .rgb/.r/.b");
+
+    // Compound assignment & unary negation
+    let p = vec3(1.0, 2.0, 3.0);
+    p += vec3(3.0, 2.0, 1.0);
+    let np = -p;
+    assert(fabs(np.x + 4.0) < 0.001 && fabs(np.y + 4.0) < 0.001, "compound += and unary -");
+
+    // Intrinsics: dot, cross, length, normalize, lerp, distance, clamp
+    assert(fabs(dot(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0))) < 0.001, "dot ortho");
+    let cr = cross(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    assert(fabs(cr.z - 1.0) < 0.001, "cross x*y=z");
+    let n = normalize(vec3(3.0, 4.0, 0.0));
+    assert(fabs(length(n) - 1.0) < 0.001, "normalize length");
+    let mid = lerp(vec3(0.0, 0.0, 0.0), vec3(10.0, 20.0, 30.0), 0.5);
+    assert(fabs(mid.y - 10.0) < 0.001, "lerp vec3");
+    assert(fabs(clamp(15.0, 0.0, 10.0) - 10.0) < 0.001, "clamp");
+
+    // mat4 & quat
+    let tr = mat4_translate(vec3(5.0, -2.0, 3.0));
+    let tp = tr * vec4(1.0, 2.0, 3.0, 1.0);
+    assert(fabs(tp.x - 6.0) < 0.001 && fabs(tp.y - 0.0) < 0.001 && fabs(tp.z - 6.0) < 0.001, "mat4 * vec4");
+
+    let q = quat_from_axis_angle(vec3(0.0, 1.0, 0.0), 1.5707963);
+    let rv = q * vec3(1.0, 0.0, 0.0);
+    assert(fabs(rv.x) < 0.002 && fabs(rv.z + 1.0) < 0.002, "quat * vec3");
+
+    // 2. Auto-SIMD SoA pool with vec3 + scalar fields
+    let ps = soa_pool<Particle>(128);
+    for i in 0..100 {
+        let fi = (i as f32) * 0.1;
+        ps.push(Particle {
+            pos: vec3(fi, 5.0, 0.0),
+            vel: vec3(1.0, -2.0, 0.5),
+            life: 10.0,
+            tag: i
+        });
+    }
+    assert(ps.len == 100, "soa_pool len");
+
+    let dt: f32 = 0.5;
+    for pt in ps {
+        pt.vel = pt.vel + vec3(0.0, -9.8 * dt, 0.0);
+        pt.pos = pt.pos + pt.vel * dt;
+        pt.life = pt.life - dt;
+        if pt.pos.y < 0.0 {
+            pt.pos.y = -pt.pos.y;
+        }
+    }
+    assert(fabs(ps.life[0] - 9.5) < 0.001, "soa direct column access");
+    assert(ps.tag[99] == 99, "soa tag column");
+
+    let sum_y: f32 = 0.0;
+    for pt in ps {
+        sum_y = sum_y + pt.pos.y;
+    }
+    assert(sum_y > 100.0, "soa post-step sum_y");
+    ps.release();
+
+    let elapsed_us = time_us() - t0;
+    let ms = time_ms();
+    let now_s = time_now();
+    assert(elapsed_us >= 0 && ms > 0 && now_s >= 0.0, "native timers");
+
+    println("PASS: v15A math, swizzles, mat4/quat, timers & soa_pool<T>");
+    return 0;
+}

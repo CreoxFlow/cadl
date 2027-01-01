@@ -1,0 +1,59 @@
+soa struct Particle {
+    pos: vec3,
+    vel: vec3,
+    life: f32,
+    mass: f32,
+    color: vec4,
+    tag: i32,
+    flags: i32,
+    extra0: f32,
+    extra1: f32
+}
+
+fn step_soa(ps: soa_pool<Particle>, dt: f32) -> f32 {
+    let g = vec3(0.0, -9.81 * dt, 0.0);
+    for pt in ps {
+        pt.vel = pt.vel + g;
+        pt.pos = pt.pos + pt.vel * dt;
+        pt.life = pt.life - dt;
+    }
+    return ps.life[0];
+}
+
+fn main() -> i32 {
+    let n: i32 = 1000000;
+    let frames: i32 = 60;
+    let ps = soa_pool<Particle>(n);
+    for i in 0..n {
+        let fi = ((i % 1024) as f32) * 0.01;
+        ps.push(Particle {
+            pos: vec3(fi, 10.0 + fi, fi * 0.5),
+            vel: vec3(1.5, -0.5, 0.25),
+            life: 100.0,
+            mass: 1.0,
+            color: vec4(1.0, 0.5, 0.25, 1.0),
+            tag: i,
+            flags: 1,
+            extra0: 0.0,
+            extra1: 0.0
+        });
+    }
+
+    let dt: f32 = 0.016;
+    let acc: f32 = 0.0;
+    let t0 = time_us();
+    for f in 0..frames {
+        acc = acc + step_soa(ps, dt);
+    }
+    let dt_us = time_us() - t0;
+
+    let chk: f64 = 0.0;
+    for pt in ps {
+        chk = chk + (pt.pos.x as f64) + (pt.pos.y as f64) + (pt.pos.z as f64) + (pt.life as f64);
+    }
+    println(str_concat("CADL_SOA_US=", to_str(dt_us)));
+    println(str_concat("CADL_SOA_CHK=", to_str(chk as i64)));
+    if acc < -9999999.0 { println("x"); }
+    ps.release();
+    return 0;
+}

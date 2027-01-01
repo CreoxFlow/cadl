@@ -358,6 +358,25 @@ fn parse_primary(ps: Parser, allow_struct: i32) -> i32 {
             return prog_add_node(ps.prog, n);
         }
 
+
+        // soa_pool<T>() or soa_pool<T>(cap)
+        if str_eq(t.text, "soa_pool") && nxt.kind == TokKind::TK_LT {
+            p_advance(ps);
+            p_advance(ps);
+            let elem = parse_type(ps);
+            p_expect(ps, TokKind::TK_GT, "'>'");
+            p_expect(ps, TokKind::TK_LPAREN, "'('");
+            let cap_e = -1;
+            if !p_check(ps, TokKind::TK_RPAREN) {
+                cap_e = parse_expr(ps, 1);
+            }
+            p_expect(ps, TokKind::TK_RPAREN, "')'");
+            let n = make_node(NodeKind::ND_SOA_ALLOC, t.file, t.line, t.col);
+            n.type_name = elem;
+            n.left = cap_e;
+            return prog_add_node(ps.prog, n);
+        }
+
         // vec<T>()
         if str_eq(t.text, "vec") && nxt.kind == TokKind::TK_LT {
             p_advance(ps);
@@ -720,7 +739,7 @@ fn parse_stmt(ps: Parser) -> i32 {
     return prog_add_node(ps.prog, n);
 }
 
-fn parse_fn_decl(ps: Parser, is_pub: i32, impl_type: str) {
+fn parse_fn_decl(ps: Parser, is_pub: i32, impl_type: str, shader_stage: i32) {
     p_expect(ps, TokKind::TK_FN, "'fn'");
     let name_tok = p_expect(ps, TokKind::TK_IDENT, "function name");
     let tp_start = ps.prog.type_params.len;
@@ -777,6 +796,7 @@ fn parse_fn_decl(ps: Parser, is_pub: i32, impl_type: str) {
         ret_type: ret_type,
         body_id: body_id,
         is_pub: is_pub,
+        shader_stage: shader_stage,
         file: name_tok.file,
         line: name_tok.line,
         col: name_tok.col
@@ -840,7 +860,7 @@ fn parse_top_level(ps: Parser) {
             while !p_check(ps, TokKind::TK_RBRACE) && !p_check(ps, TokKind::TK_EOF) {
                 let mpub = 0;
                 if p_match(ps, TokKind::TK_PUB) { mpub = 1; }
-                parse_fn_decl(ps, mpub, target.text);
+                parse_fn_decl(ps, mpub, target.text, 0);
             }
             p_expect(ps, TokKind::TK_RBRACE, "'}'");
             continue;
@@ -872,6 +892,20 @@ fn parse_top_level(ps: Parser) {
             continue;
         }
 
+        let is_persist_decl = 0;
+        if t.kind == TokKind::TK_AT && p_peek_at(ps, 1).kind == TokKind::TK_IDENT && str_eq(p_peek_at(ps, 1).text, "persist") {
+            is_persist_decl = 1;
+            p_advance(ps);
+            p_advance(ps);
+            t = p_peek(ps);
+        }
+
+        let is_soa_decl = 0;
+        if t.kind == TokKind::TK_IDENT && str_eq(t.text, "soa") && p_peek_at(ps, 1).kind == TokKind::TK_STRUCT {
+            is_soa_decl = 1;
+            p_advance(ps);
+            t = p_peek(ps);
+        }
         if t.kind == TokKind::TK_STRUCT {
             p_advance(ps);
             let name_tok = p_expect(ps, TokKind::TK_IDENT, "struct name");
@@ -906,6 +940,8 @@ fn parse_top_level(ps: Parser) {
                 field_count: fcount,
                 tparam_start: tp_start,
                 tparam_count: tp_count,
+                is_soa: is_soa_decl,
+                is_persist: is_persist_decl,
                 file: name_tok.file,
                 line: name_tok.line,
                 col: name_tok.col
@@ -932,13 +968,59 @@ fn parse_top_level(ps: Parser) {
             continue;
         }
 
+        if t.kind == TokKind::TK_IDENT && str_eq(t.text, "shader") && p_peek_at(ps, 1).kind == TokKind::TK_IDENT && p_peek_at(ps, 2).kind == TokKind::TK_LBRACE {
+            p_advance(ps);
+            let sname = p_expect(ps, TokKind::TK_IDENT, "shader name");
+            p_expect(ps, TokKind::TK_LBRACE, "'{'");
+            let vfn = "";
+            let ffn = "";
+            while !p_check(ps, TokKind::TK_RBRACE) && !p_check(ps, TokKind::TK_EOF) {
+                let ktok = p_expect(ps, TokKind::TK_IDENT, "shader stage key ('vertex' or 'fragment')");
+                p_expect(ps, TokKind::TK_COLON, "':'");
+                let vtok = p_expect(ps, TokKind::TK_IDENT, "shader function name");
+                if str_eq(ktok.text, "vertex") {
+                    vfn = vtok.text;
+                } else if str_eq(ktok.text, "fragment") {
+                    ffn = vtok.text;
+                } else {
+                    prog_error(ps.prog, "E0401", str_concat("Unknown shader field '", str_concat(ktok.text, "' (expected 'vertex' or 'fragment')")), ktok.file, ktok.line, ktok.col, "");
+                }
+                if !p_match(ps, TokKind::TK_COMMA) {
+                    break;
+                }
+            }
+            p_expect(ps, TokKind::TK_RBRACE, "'}'");
+            ps.prog.shaders.push(ShaderDecl {
+                name: sname.text,
+                vert_fn: vfn,
+                frag_fn: ffn,
+                uniform_type: "",
+                file: sname.file,
+                line: sname.line,
+                col: sname.col
+            });
+            continue;
+        }
+
+        let shader_stage = 0;
+        if p_match(ps, TokKind::TK_AT) {
+            let attr = p_expect(ps, TokKind::TK_IDENT, "attribute name (e.g. vertex, fragment)");
+            if str_eq(attr.text, "vertex") {
+                shader_stage = 1;
+            } else if str_eq(attr.text, "fragment") {
+                shader_stage = 2;
+            } else {
+                prog_error(ps.prog, "E0101", str_concat("Unknown attribute '@", str_concat(attr.text, "'")), attr.file, attr.line, attr.col, "supported shader attributes: @vertex, @fragment");
+            }
+        }
+
         let is_pub = 0;
         if p_match(ps, TokKind::TK_PUB) {
             is_pub = 1;
         }
 
         if p_check(ps, TokKind::TK_FN) {
-            parse_fn_decl(ps, is_pub, "");
+            parse_fn_decl(ps, is_pub, "", shader_stage);
             continue;
         }
 

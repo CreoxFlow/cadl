@@ -172,4 +172,18 @@ void gfx_hud_rect(float x, float y, float w, float h, float r, float g, float b,
 void gfx_hud_bar(float x, float y, float w, float h, float ratio, float r, float g, float b);
 void gfx_hud_text(float x, float y, float scale, float r, float g, float b, const char *text);
 
+
+/* v15B Unified CPU+GPU Shader Binding & Typed Uniforms (Hot-Reload Capable) */
+int32_t gfx_use_unified_shader(const char *name, const char *vert_src, const char *frag_src);
+void gfx_uniform_f32(int32_t prog, const char *name, float v);
+void gfx_uniform_i32(int32_t prog, const char *name, int32_t v);
+void gfx_uniform_vec2(int32_t prog, const char *name, float x, float y);
+void gfx_uniform_vec3(int32_t prog, const char *name, float x, float y, float z);
+void gfx_uniform_vec4(int32_t prog, const char *name, float x, float y, float z, float w);
+void gfx_uniform_mat4(int32_t prog, const char *name, const float *m16);
+
+
+/* v15C Live 16.6 ms Frame-Budget Profiler HUD Overlay (--profile) */
+void gfx_draw_profile_hud(float frame_ms, int32_t zone_count, const char **names, const float *ms_vals);
+
 #endif /* CADL_GFX_H */

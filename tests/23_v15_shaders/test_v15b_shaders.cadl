@@ -1,0 +1,90 @@
+// CADL v15B Unified CPU + GPU Shader Test
+// Shared structs drive CPU unit tests, GLSL 330 core (Desktop), GLSL ES 300 (WebGL2),
+// and compile-time checked gfx.use_shader(LitShader, uniforms).
+
+struct VertexIn {
+    pos: vec3,
+    normal: vec3,
+    uv: vec2
+}
+
+struct VsOut {
+    clip_pos: vec4,
+    world_normal: vec3,
+    uv: vec2
+}
+
+struct SunUniforms {
+    mvp: mat4,
+    sun_dir: vec3,
+    albedo: vec3,
+    time: f32
+}
+
+@vertex
+fn lit_vert(v: VertexIn, u: SunUniforms) -> VsOut {
+    let wn = normalize(v.normal);
+    let wave = sin(u.time + v.pos.x) * 0.05;
+    let p = vec4(v.pos.x, v.pos.y + wave, v.pos.z, 1.0);
+    return VsOut {
+        clip_pos: u.mvp * p,
+        world_normal: wn,
+        uv: v.uv
+    };
+}
+
+@fragment
+fn lit_frag(inp: VsOut, u: SunUniforms) -> vec4 {
+    let n = normalize(inp.world_normal);
+    let l = normalize(u.sun_dir);
+    let ndl = clamp(dot(n, l), 0.15, 1.0);
+    let lit = lerp(u.albedo * 0.2, u.albedo, ndl);
+    return vec4(lit.x, lit.y, lit.z, 1.0);
+}
+
+shader LitShader {
+    vertex: lit_vert,
+    fragment: lit_frag
+}
+
+fn main() -> i32 {
+    // 1. Build typed uniforms on CPU using the exact same struct
+    let u = SunUniforms {
+        mvp: mat4_translate(vec3(2.0, 0.0, -5.0)),
+        sun_dir: vec3(0.0, 1.0, 0.0),
+        albedo: vec3(0.2, 0.8, 0.3),
+        time: 0.0
+    };
+
+    // 2. Unit-test the exact @vertex & @fragment shader math on CPU!
+    let vin = VertexIn {
+        pos: vec3(1.0, 2.0, 3.0),
+        normal: vec3(0.0, 2.0, 0.0),
+        uv: vec2(0.5, 0.5)
+    };
+    let vout = lit_vert(vin, u);
+    assert(fabs(vout.clip_pos.x - 3.0) < 0.01 && fabs(vout.clip_pos.z + 2.0) < 0.01, "CPU vertex math");
+    let px = lit_frag(vout, u);
+    assert(fabs(px.y - 0.8) < 0.01 && fabs(px.w - 1.0) < 0.01, "CPU fragment math");
+
+    // 3. Inspect generated GLSL 330 core (Desktop) and GLSL ES 300 (WebGL2)
+    let v330 = shader_vert_glsl330(LitShader);
+    let f330 = shader_frag_glsl330(LitShader);
+    let ves3 = shader_vert_es300(LitShader);
+    let fes3 = shader_frag_es300(LitShader);
+    assert(str_contains(v330, "#version 330 core"), "GLSL 330 vert header");
+    assert(str_contains(v330, "layout(location = 0) in vec3 _in_pos;"), "GLSL 330 vert layout");
+    assert(str_contains(v330, "uniform mat4 u_mvp;"), "GLSL 330 uniform mvp");
+    assert(str_contains(f330, "mix("), "GLSL lerp -> mix translation");
+    assert(str_contains(ves3, "#version 300 es"), "GLSL ES 300 vert header");
+    assert(str_contains(fes3, "precision highp float;"), "GLSL ES 300 precision");
+
+    // 4. One-line compile-time validated shader binding & uniform upload
+    let prog = gfx.use_shader(LitShader, u);
+    assert(prog > 0, "gfx.use_shader returned valid handle");
+    assert(str_eq(shader_last_bound(), "LitShader"), "bound shader name");
+    assert(shader_uniform_uploads() == 4, "4 typed uniforms uploaded (mvp, sun_dir, albedo, time)");
+
+    println("PASS: v15B unified @vertex/@fragment shaders, GLSL 330/ES300 & gfx.use_shader");
+    return 0;
+}

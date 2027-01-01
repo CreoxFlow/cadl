@@ -258,6 +258,7 @@ fn lex_source(p: Program, src: str, filename: str) -> vec<Token> {
         if ch == 47 { toks.push(Token { kind: TokKind::TK_SLASH, text: "/", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 37 { toks.push(Token { kind: TokKind::TK_PERCENT, text: "%", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
         if ch == 33 { toks.push(Token { kind: TokKind::TK_BANG, text: "!", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
+        if ch == 64 { toks.push(Token { kind: TokKind::TK_AT, text: "@", file: filename, line: start_line, col: start_col }); i = i + 1; col = col + 1; continue; }
 
         let bad = str_from_byte(ch);
         prog_error(p, "E0001", str_concat("Unexpected character '", str_concat(bad, "'")), filename, start_line, start_col, "remove the unexpected character");

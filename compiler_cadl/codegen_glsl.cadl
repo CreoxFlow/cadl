@@ -1,0 +1,379 @@
+// CADL v15B Self-Hosted Compiler — Unified CPU + GPU GLSL Backend
+// Emits both GLSL 330 core (Desktop OpenGL) and GLSL ES 300 (WebGL2 --web)
+// from @vertex / @fragment CADL functions and shared struct definitions.
+
+fn glsl_join(parts: vec<str>, sep: str) -> str {
+    let sb = sb_new();
+    for i in 0..parts.len {
+        if i > 0 && str_len(sep) > 0 {
+            sb_push(sb, sep);
+        }
+        sb_push(sb, parts[i]);
+    }
+    let res = sb_to_str(sb); sb_free(sb); return res;
+}
+
+fn glsl_type(t: str) -> str {
+    if str_eq(t, "f32") || str_eq(t, "f64") { return "float"; }
+    if str_eq(t, "i32") || str_eq(t, "i64") { return "int"; }
+    if str_eq(t, "bool") { return "bool"; }
+    if str_eq(t, "vec2") { return "vec2"; }
+    if str_eq(t, "vec3") { return "vec3"; }
+    if str_eq(t, "vec4") { return "vec4"; }
+    if str_eq(t, "mat4") { return "mat4"; }
+    return t;
+}
+
+fn glsl_indent(depth: i32) -> str {
+    let s = "";
+    for i in 0..depth {
+        s = str_concat(s, "    ");
+    }
+    return s;
+}
+
+fn glsl_escape_c_str(s: str) -> str {
+    let out = vec<str>();
+    out.push("\"");
+    let n = str_len(s);
+    for i in 0..n {
+        let ch = str_byte_at(s, i);
+        if ch == 10 {
+            out.push("\\n\"\n    \"");
+        } else if ch == 13 {
+            // skip CR
+        } else if ch == 34 {
+            out.push("\\\"");
+        } else if ch == 92 {
+            out.push("\\\\");
+        } else {
+            out.push(str_from_byte(ch));
+        }
+    }
+    out.push("\"");
+    return glsl_join(out, "");
+}
+
+fn glsl_emit_expr(p: Program, id: i32, in_param: str, in_pfx: str, u_param: str) -> str {
+    let n = p.nodes[id];
+    if n.kind == NodeKind::ND_INT_LIT {
+        return n.text;
+    }
+    if n.kind == NodeKind::ND_FLOAT_LIT {
+        return n.text;
+    }
+    if n.kind == NodeKind::ND_BOOL_LIT {
+        return n.text;
+    }
+    if n.kind == NodeKind::ND_IDENT {
+        return n.name;
+    }
+    if n.kind == NodeKind::ND_UNARY {
+        return str_concat("(", str_concat(n.op, str_concat(glsl_emit_expr(p, n.left, in_param, in_pfx, u_param), ")")));
+    }
+    if n.kind == NodeKind::ND_CAST {
+        let gt = glsl_type(n.type_name);
+        return str_concat(gt, str_concat("(", str_concat(glsl_emit_expr(p, n.left, in_param, in_pfx, u_param), ")")));
+    }
+    if n.kind == NodeKind::ND_BINOP {
+        let ls = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        let rs = glsl_emit_expr(p, n.right, in_param, in_pfx, u_param);
+        return str_concat("(", str_concat(ls, str_concat(" ", str_concat(n.op, str_concat(" ", str_concat(rs, ")"))))));
+    }
+    if n.kind == NodeKind::ND_FIELD {
+        let obj = p.nodes[n.left];
+        if obj.kind == NodeKind::ND_IDENT {
+            if str_len(in_param) > 0 && str_eq(obj.name, in_param) {
+                return str_concat(in_pfx, n.name);
+            }
+            if str_len(u_param) > 0 && str_eq(obj.name, u_param) {
+                return str_concat("u_", n.name);
+            }
+        }
+        let os = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        return str_concat(os, str_concat(".", n.name));
+    }
+    if n.kind == NodeKind::ND_CALL {
+        let cname = n.name;
+        if str_eq(cname, "lerp") { cname = "mix"; }
+        else if str_eq(cname, "fabs") { cname = "abs"; }
+        else if str_eq(cname, "fmin") { cname = "min"; }
+        else if str_eq(cname, "fmax") { cname = "max"; }
+        else if str_eq(cname, "vec2_splat") { cname = "vec2"; }
+        else if str_eq(cname, "vec3_splat") { cname = "vec3"; }
+        else if str_eq(cname, "vec4_splat") { cname = "vec4"; }
+        let args = vec<str>();
+        for i in 0..n.child_count {
+            let aid = p.child_ids[n.child_start + i];
+            args.push(glsl_emit_expr(p, aid, in_param, in_pfx, u_param));
+        }
+        return str_concat(cname, str_concat("(", str_concat(glsl_join(args, ", "), ")")));
+    }
+    return "0.0";
+}
+
+fn glsl_emit_stmt(p: Program, id: i32, depth: i32, stage: i32, in_param: str, in_pfx: str, u_param: str, out: vec<str>) {
+    let n = p.nodes[id];
+    let ind = glsl_indent(depth);
+
+    if n.kind == NodeKind::ND_BLOCK {
+        for i in 0..n.child_count {
+            let sid = p.child_ids[n.child_start + i];
+            glsl_emit_stmt(p, sid, depth, stage, in_param, in_pfx, u_param, out);
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_LET {
+        let vt = p.node_types[id];
+        if str_len(vt) == 0 || str_eq(vt, "any") { vt = n.type_name; }
+        let gt = glsl_type(vt);
+        let init_s = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat(gt, str_concat(" ", str_concat(n.name, str_concat(" = ", str_concat(init_s, ";\n")))))));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_ASSIGN {
+        let lhs = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        let rhs = glsl_emit_expr(p, n.right, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat(lhs, str_concat(" ", str_concat(n.op, str_concat(" ", str_concat(rhs, ";\n")))))));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_IF {
+        let cs = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat("if (", str_concat(cs, ") {\n"))));
+        glsl_emit_stmt(p, n.right, depth + 1, stage, in_param, in_pfx, u_param, out);
+        if n.extra >= 0 {
+            out.push(str_concat(ind, "} else {\n"));
+            glsl_emit_stmt(p, n.extra, depth + 1, stage, in_param, in_pfx, u_param, out);
+        }
+        out.push(str_concat(ind, "}\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_WHILE {
+        let cs = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat("while (", str_concat(cs, ") {\n"))));
+        glsl_emit_stmt(p, n.right, depth + 1, stage, in_param, in_pfx, u_param, out);
+        out.push(str_concat(ind, "}\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_FOR_RANGE {
+        let st_s = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        let en_s = glsl_emit_expr(p, n.right, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat("for (int ", str_concat(n.name, str_concat(" = ", str_concat(st_s, str_concat("; ", str_concat(n.name, str_concat(" < ", str_concat(en_s, str_concat("; ", str_concat(n.name, "++) {\n"))))))))))));
+        glsl_emit_stmt(p, n.extra, depth + 1, stage, in_param, in_pfx, u_param, out);
+        out.push(str_concat(ind, "}\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_BREAK {
+        out.push(str_concat(ind, "break;\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_CONTINUE {
+        out.push(str_concat(ind, "continue;\n"));
+        return;
+    }
+
+    if n.kind == NodeKind::ND_RETURN {
+        if n.left >= 0 {
+            if stage == 1 {
+                // @vertex returns struct literal -> gl_Position + varyings
+                let rnode = p.nodes[n.left];
+                if rnode.kind == NodeKind::ND_STRUCT_LIT {
+                    for i in 0..rnode.child_count {
+                        let fname = p.lit_field_names[rnode.child_start + i];
+                        let fval = p.lit_field_vals[rnode.child_start + i];
+                        let vs = glsl_emit_expr(p, fval, in_param, in_pfx, u_param);
+                        if str_eq(fname, "clip_pos") {
+                            out.push(str_concat(ind, str_concat("gl_Position = ", str_concat(vs, ";\n"))));
+                        } else {
+                            out.push(str_concat(ind, str_concat("_v_", str_concat(fname, str_concat(" = ", str_concat(vs, ";\n"))))));
+                        }
+                    }
+                }
+                out.push(str_concat(ind, "return;\n"));
+            } else {
+                // @fragment returns vec4 -> _cadl_frag_color
+                let vs = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+                out.push(str_concat(ind, str_concat("_cadl_frag_color = ", str_concat(vs, ";\n"))));
+                out.push(str_concat(ind, "return;\n"));
+            }
+        } else {
+            out.push(str_concat(ind, "return;\n"));
+        }
+        return;
+    }
+
+    if n.kind == NodeKind::ND_EXPR_STMT {
+        let es = glsl_emit_expr(p, n.left, in_param, in_pfx, u_param);
+        out.push(str_concat(ind, str_concat(es, ";\n")));
+        return;
+    }
+}
+
+fn glsl_generate_stage(p: Program, fn_name: str, stage: i32, es300: i32) -> str {
+    let out = vec<str>();
+    if es300 == 1 {
+        out.push("#version 300 es\n");
+        out.push("precision highp float;\n");
+        out.push("precision highp int;\n\n");
+    } else {
+        out.push("#version 330 core\n\n");
+    }
+
+    let fidx = p.fn_map.get(fn_name);
+    let fd = p.fns[fidx];
+    let in_param = "";
+    let in_type = "";
+    let u_param = "";
+    let u_type = "";
+    if fd.param_count >= 1 {
+        in_param = p.fn_params[fd.param_start].name;
+        in_type = p.fn_params[fd.param_start].type_name;
+    }
+    if fd.param_count >= 2 {
+        u_param = p.fn_params[fd.param_start + 1].name;
+        u_type = p.fn_params[fd.param_start + 1].type_name;
+    }
+
+    if stage == 1 {
+        // Vertex inputs: layout(location = i) in <type> _in_<name>;
+        if p.struct_map.has(in_type) {
+            let sidx = p.struct_map.get(in_type);
+            let sd = p.structs[sidx];
+            for j in 0..sd.field_count {
+                let f = p.struct_fields[sd.field_start + j];
+                out.push(str_concat("layout(location = ", str_concat(to_str(j), str_concat(") in ", str_concat(glsl_type(f.type_name), str_concat(" _in_", str_concat(f.name, ";\n")))))));
+            }
+            out.push("\n");
+        }
+        // Uniforms
+        if str_len(u_type) > 0 && p.struct_map.has(u_type) {
+            let uidx = p.struct_map.get(u_type);
+            let usd = p.structs[uidx];
+            for j in 0..usd.field_count {
+                let f = p.struct_fields[usd.field_start + j];
+                out.push(str_concat("uniform ", str_concat(glsl_type(f.type_name), str_concat(" u_", str_concat(f.name, ";\n")))));
+            }
+            out.push("\n");
+        }
+        // Varyings out (all fields of return struct except clip_pos)
+        if p.struct_map.has(fd.ret_type) {
+            let oidx = p.struct_map.get(fd.ret_type);
+            let osd = p.structs[oidx];
+            for j in 0..osd.field_count {
+                let f = p.struct_fields[osd.field_start + j];
+                if !str_eq(f.name, "clip_pos") {
+                    out.push(str_concat("out ", str_concat(glsl_type(f.type_name), str_concat(" _v_", str_concat(f.name, ";\n")))));
+                }
+            }
+            out.push("\n");
+        }
+        out.push("void main() {\n");
+        glsl_emit_stmt(p, fd.body_id, 1, 1, in_param, "_in_", u_param, out);
+        out.push("}\n");
+    } else {
+        // Fragment varyings in (all fields of in_type except clip_pos)
+        if p.struct_map.has(in_type) {
+            let iidx = p.struct_map.get(in_type);
+            let isd = p.structs[iidx];
+            for j in 0..isd.field_count {
+                let f = p.struct_fields[isd.field_start + j];
+                if !str_eq(f.name, "clip_pos") {
+                    out.push(str_concat("in ", str_concat(glsl_type(f.type_name), str_concat(" _v_", str_concat(f.name, ";\n")))));
+                }
+            }
+            out.push("\n");
+        }
+        // Uniforms
+        if str_len(u_type) > 0 && p.struct_map.has(u_type) {
+            let uidx = p.struct_map.get(u_type);
+            let usd = p.structs[uidx];
+            for j in 0..usd.field_count {
+                let f = p.struct_fields[usd.field_start + j];
+                out.push(str_concat("uniform ", str_concat(glsl_type(f.type_name), str_concat(" u_", str_concat(f.name, ";\n")))));
+            }
+            out.push("\n");
+        }
+        out.push("out vec4 _cadl_frag_color;\n\n");
+        out.push("void main() {\n");
+        glsl_emit_stmt(p, fd.body_id, 1, 2, in_param, "_v_", u_param, out);
+        out.push("}\n");
+    }
+
+    return glsl_join(out, "");
+}
+
+fn cg_emit_all_shaders_c(p: Program) -> str {
+    if p.shaders.len == 0 {
+        return "";
+    }
+    let out = vec<str>();
+    out.push("// --- CADL v15B Unified CPU+GPU Shaders (GLSL 330 core + GLSL ES 300) ---\n");
+    for i in 0..p.shaders.len {
+        let sd = p.shaders[i];
+        let v330 = glsl_generate_stage(p, sd.vert_fn, 1, 0);
+        let f330 = glsl_generate_stage(p, sd.frag_fn, 2, 0);
+        let ves3 = glsl_generate_stage(p, sd.vert_fn, 1, 1);
+        let fes3 = glsl_generate_stage(p, sd.frag_fn, 2, 1);
+
+        out.push(str_concat("static const char *CADL_SHADER_", str_concat(sd.name, "_VERT_330 =\n    ")));
+        out.push(glsl_escape_c_str(v330));
+        out.push(";\n");
+
+        out.push(str_concat("static const char *CADL_SHADER_", str_concat(sd.name, "_FRAG_330 =\n    ")));
+        out.push(glsl_escape_c_str(f330));
+        out.push(";\n");
+
+        out.push(str_concat("static const char *CADL_SHADER_", str_concat(sd.name, "_VERT_ES300 =\n    ")));
+        out.push(glsl_escape_c_str(ves3));
+        out.push(";\n");
+
+        out.push(str_concat("static const char *CADL_SHADER_", str_concat(sd.name, "_FRAG_ES300 =\n    ")));
+        out.push(glsl_escape_c_str(fes3));
+        out.push(";\n\n");
+
+        // Emit typed binder function: cadl_shader_<Name>_bind(<UniformType> _u)
+        if str_len(sd.uniform_type) > 0 && p.struct_map.has(sd.uniform_type) {
+            out.push(str_concat("static int32_t cadl_shader_", str_concat(sd.name, str_concat("_bind(", str_concat(sd.uniform_type, " _u) {\n")))));
+            out.push("#ifdef __EMSCRIPTEN__\n");
+            out.push(str_concat("    const char *_vs = CADL_SHADER_", str_concat(sd.name, "_VERT_ES300;\n")));
+            out.push(str_concat("    const char *_fs = CADL_SHADER_", str_concat(sd.name, "_FRAG_ES300;\n")));
+            out.push("#else\n");
+            out.push(str_concat("    const char *_vs = CADL_SHADER_", str_concat(sd.name, "_VERT_330;\n")));
+            out.push(str_concat("    const char *_fs = CADL_SHADER_", str_concat(sd.name, "_FRAG_330;\n")));
+            out.push("#endif\n");
+            out.push(str_concat("    int32_t _prog = cadl_gfx_use_unified_shader(\"", str_concat(sd.name, "\", _vs, _fs);\n")));
+
+            let uidx = p.struct_map.get(sd.uniform_type);
+            let usd = p.structs[uidx];
+            for j in 0..usd.field_count {
+                let f = p.struct_fields[usd.field_start + j];
+                let uname = str_concat("u_", f.name);
+                if str_eq(f.type_name, "f32") {
+                    out.push(str_concat("    cadl_gfx_uniform_f32(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, ");\n")))));
+                } else if str_eq(f.type_name, "i32") {
+                    out.push(str_concat("    cadl_gfx_uniform_i32(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, ");\n")))));
+                } else if str_eq(f.type_name, "bool") {
+                    out.push(str_concat("    cadl_gfx_uniform_i32(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, " ? 1 : 0);\n")))));
+                } else if str_eq(f.type_name, "vec2") {
+                    out.push(str_concat("    cadl_gfx_uniform_vec2(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, ");\n")))));
+                } else if str_eq(f.type_name, "vec3") {
+                    out.push(str_concat("    cadl_gfx_uniform_vec3(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, ");\n")))));
+                } else if str_eq(f.type_name, "vec4") {
+                    out.push(str_concat("    cadl_gfx_uniform_vec4(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, ");\n")))));
+                } else if str_eq(f.type_name, "mat4") {
+                    out.push(str_concat("    cadl_gfx_uniform_mat4(_prog, \"", str_concat(uname, str_concat("\", _u.", str_concat(f.name, ");\n")))));
+                }
+            }
+            out.push("    return _prog;\n");
+            out.push("}\n\n");
+        }
+    }
+    return glsl_join(out, "");
+}
