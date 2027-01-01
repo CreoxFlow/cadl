@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CADL All-Versions Master Quality Check (v1 -> v16.0.0).
+"""CADL All-Versions Master Quality Check (v1 -> v16.1.0).
 
 Verifies every CADL era, compiler stage, runtime subsystem, graphics/audio engine,
 and cross-version integration in one unified run.
@@ -271,7 +271,7 @@ fn main() -> i32 {
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CADL All-Versions Master Quality Check (v1 -> v16.0.0)")
+    ap = argparse.ArgumentParser(description="CADL All-Versions Master Quality Check (v1 -> v16.1.0)")
     ap.add_argument("--quick", action="store_true", help="Run tests/run_all.py in --release mode only (faster)")
     args = ap.parse_args()
 
@@ -280,7 +280,7 @@ def main():
     native = find_native_cadlc()
 
     print("=" * 78)
-    print("  CADL ALL-VERSIONS MASTER QUALITY CHECK (v1 -> v16.0.0)")
+    print("  CADL ALL-VERSIONS MASTER QUALITY CHECK (v1 -> v16.1.0)")
     print("=" * 78)
     print(f"  Repo root   : {ROOT}")
     print(f"  Stage-0     : {stage0 or 'NOT FOUND'}")
@@ -290,7 +290,7 @@ def main():
     print("[1/5] Toolchain, Version Banner & Packaging")
     if native:
         rc, out, dt = run_cmd([native, "--version"])
-        qa.record("Toolchain", "Native compiler reports v16.0.0", "PASS" if (rc == 0 and "16.0.0" in out) else "FAIL", dt, out)
+        qa.record("Toolchain", "Native compiler reports v16.1.0", "PASS" if (rc == 0 and "16.1.0" in out) else "FAIL", dt, out)
     else:
         qa.record("Toolchain", "Native compiler binary present", "FAIL", 0, "Build cadlc_native first")
 
@@ -345,6 +345,12 @@ def main():
         ("v16B Unreal Engine 5 Bridge & HLSL/.usf Backend", "tests/27_v16b_unreal_bridge/run_v16b_tests.py"),
         ("v16C Official Core C-Backed Packages (assets/physics/net/ui)", "tests/28_v16c_core_packages/run_v16c_tests.py"),
         ("v16D Git Registry, cadl.lock, UE5 100k Swarm & CI", "tests/29_v16d_registry_release/run_v16d_tests.py"),
+        ("v16.1 Game-Dev Batch 1 (input/camera/scene/save)", "tests/30_gamedev_batch1/run_batch1_tests.py"),
+        ("v16.1 Game-Dev Batch 2 (tween/particles/anim/debug)", "tests/31_gamedev_batch2/run_batch2_tests.py"),
+        ("v16.1 Game-Dev Batch 3 (tilemap/noise/ai/spatial)", "tests/32_gamedev_batch3/run_batch3_tests.py"),
+        ("v16.1 Game-Dev Batch 4 (dialogue/synth/pack/achievements)", "tests/33_gamedev_batch4/run_batch4_tests.py"),
+        ("v16.1 Systems & Web Batch (crypto/http/ws/sqlite/cli)", "tests/34_systems_web_batch/run_sysweb_tests.py"),
+        ("v16.1 Starter Template (cadlc new --template game)", "tests/35_v16_1_template_game/run_template_test.py"),
     ]
     for label, rel in v15_suites:
         sp = os.path.join(ROOT, rel)

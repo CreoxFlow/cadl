@@ -44,7 +44,7 @@ def main():
 
     # 1. Verify v16.0.0 version banner & official packages/index.json
     ver = run([str(CADLC), "version"]).stdout.strip()
-    assert "v16.0.0" in ver, f"Expected v16.0.0 in version banner, got: {ver}"
+    assert "v16." in ver, f"Expected v16.x in version banner, got: {ver}"
     idx_data = json.loads((ROOT / "packages" / "index.json").read_text(encoding="utf-8"))
     for pkg in ("cadl-gfx", "cadl-assets", "cadl-physics", "cadl-net", "cadl-ui"):
         assert pkg in idx_data["packages"], f"Missing {pkg} in packages/index.json"

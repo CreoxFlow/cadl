@@ -1,4 +1,4 @@
-name: CADL v16.0.0 CI Matrix
+name: CADL v16.1.0 CI Matrix
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
 
 jobs:
   linux-gcc:
-    name: Linux GCC (x64, Bootstrap + tests/01-29)
+    name: Linux GCC (x64, Bootstrap + tests/01-35)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,8 +24,16 @@ jobs:
           ./cadlc_native version
       - name: Verify Stage-3 Fixed-Point Bootstrap
         run: python3 tests/18_v13_bootstrap/run_v13_3c_bootstrap.py
-      - name: Run Full Test Suite (tests/01-29)
+      - name: Run Full Core Test Suite (tests/01-29)
         run: python3 tests/run_all.py
+      - name: Run v16.1 Package Batches & Game Template (tests/30-35)
+        run: |
+          python3 tests/30_gamedev_batch1/run_batch1_tests.py
+          python3 tests/31_gamedev_batch2/run_batch2_tests.py
+          python3 tests/32_gamedev_batch3/run_batch3_tests.py
+          python3 tests/33_gamedev_batch4/run_batch4_tests.py
+          python3 tests/34_systems_web_batch/run_sysweb_tests.py
+          python3 tests/35_v16_1_template_game/run_template_test.py
 
   windows-mingw:
     name: Windows MinGW-w64 GCC (x64, Bootstrap + QA + Installer)
@@ -42,13 +50,19 @@ jobs:
           .\cadlc_s1.exe build compiler_cadl\main.cadl -o .\cadlc_native.exe --no-cache
           Remove-Item .\cadlc_s1.exe -Force
           .\cadlc_native.exe version
-      - name: Run All v15-v16D Suites & Master QA
+      - name: Run All v15-v16.1 Suites & Master QA
         shell: pwsh
         run: |
           python tests\26_v16a_c_abi_msvc\run_v16a_tests.py
           python tests\27_v16b_unreal_bridge\run_v16b_tests.py
           python tests\28_v16c_core_packages\run_v16c_tests.py
           python tests\29_v16d_registry_release\run_v16d_tests.py
+          python tests\30_gamedev_batch1\run_batch1_tests.py
+          python tests\31_gamedev_batch2\run_batch2_tests.py
+          python tests\32_gamedev_batch3\run_batch3_tests.py
+          python tests\33_gamedev_batch4\run_batch4_tests.py
+          python tests\34_systems_web_batch\run_sysweb_tests.py
+          python tests\35_v16_1_template_game\run_template_test.py
           python tools\qa_all_versions.py --quick
       - name: Build Windows Installer (dist/cadl-setup.exe)
         if: startsWith(github.ref, 'refs/tags/v16.')
@@ -58,12 +72,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v16.')
         with:
-          name: cadl-v16-windows-installer
+          name: cadl-v16.1-windows-installer
           path: dist/cadl-setup.exe
           if-no-files-found: ignore
 
   windows-msvc:
-    name: Windows MSVC cl.exe (x64, C ABI + UE5 + Core Packages)
+    name: Windows MSVC cl.exe (x64, C ABI + UE5 + Packages)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +88,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Build Native Compiler & Test C99/C++17 ABI under cl.exe
+      - name: Build Native Compiler & Test C99/C++17 ABI + All Packages under cl.exe
         shell: pwsh
         env:
           CADL_CC: cl
@@ -86,3 +100,9 @@ jobs:
           python tests\27_v16b_unreal_bridge\run_v16b_tests.py
           python tests\28_v16c_core_packages\run_v16c_tests.py
           python tests\29_v16d_registry_release\run_v16d_tests.py
+          python tests\30_gamedev_batch1\run_batch1_tests.py
+          python tests\31_gamedev_batch2\run_batch2_tests.py
+          python tests\32_gamedev_batch3\run_batch3_tests.py
+          python tests\33_gamedev_batch4\run_batch4_tests.py
+          python tests\34_systems_web_batch\run_sysweb_tests.py
+          python tests\35_v16_1_template_game\run_template_test.py

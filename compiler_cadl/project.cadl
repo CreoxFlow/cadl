@@ -173,6 +173,25 @@ fn parse_cadl_toml(root_dir: str) -> CadlManifest {
     };
 }
 
+fn find_sdk_package_dir(pkg_name: str) -> str {
+    let ch = env_get("CADL_HOME");
+    if str_len(ch) > 0 {
+        let d0 = path_join(path_join(ch, "packages"), pkg_name);
+        if file_exists(path_join(path_join(d0, "src"), "lib.cadl")) { return d0; }
+    }
+    let a = args_all();
+    if a.len > 0 {
+        let exe_d = path_dirname(path_abs(a[0]));
+        let d1 = path_join(path_join(exe_d, "packages"), pkg_name);
+        if file_exists(path_join(path_join(d1, "src"), "lib.cadl")) { return d1; }
+        let d2 = path_join(path_join(path_dirname(exe_d), "packages"), pkg_name);
+        if file_exists(path_join(path_join(d2, "src"), "lib.cadl")) { return d2; }
+    }
+    let d3 = path_join(path_join(cwd(), "packages"), pkg_name);
+    if file_exists(path_join(path_join(d3, "src"), "lib.cadl")) { return d3; }
+    return "";
+}
+
 fn resolve_package_import(imp: str, from_dir: str, manifest: CadlManifest) -> str {
     if path_is_abs(imp) {
         return imp;
@@ -209,6 +228,12 @@ fn resolve_package_import(imp: str, from_dir: str, manifest: CadlManifest) -> st
                 }
             } else if str_starts_with(spec, "@pkg:") {
                 pkg_root = path_join(path_join(path_join(manifest.root_dir, ".cadl"), "packages"), pkg_name);
+                if !file_exists(path_join(path_join(pkg_root, "src"), "lib.cadl")) {
+                    let sdk_d = find_sdk_package_dir(pkg_name);
+                    if str_len(sdk_d) > 0 {
+                        pkg_root = sdk_d;
+                    }
+                }
             } else if path_is_abs(spec) {
                 pkg_root = spec;
             } else {
@@ -351,7 +376,7 @@ fn collect_cadl_files(dir: str, out: vec<str>, only_tests: bool) {
     }
 }
 
-fn cmd_init_native(name_arg: str, is_new: bool) -> i32 {
+fn cmd_init_native(name_arg: str, is_new: bool, tmpl: str) -> i32 {
     let target = cwd();
     let proj_name = name_arg;
     if is_new {
@@ -368,6 +393,154 @@ fn cmd_init_native(name_arg: str, is_new: bool) -> i32 {
 
     dir_create_all(path_join(target, "src"));
     dir_create_all(path_join(target, "tests"));
+
+    if str_eq(tmpl, "game") {
+        let toml_g = path_join(target, "cadl.toml");
+        if !file_exists(toml_g) {
+            let sb = sb_with_cap(512);
+            sb_push_line(sb, "[package]");
+            sb_push(sb, "name = \""); sb_push(sb, proj_name); sb_push_line(sb, "\"");
+            sb_push_line(sb, "version = \"0.1.0\"");
+            sb_push_line(sb, "entry = \"src/main.cadl\"");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "[tests]");
+            sb_push_line(sb, "dir = \"tests\"");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "[dependencies]");
+            sb_push_line(sb, "cadl-input = \"1.0.0\"");
+            sb_push_line(sb, "cadl-camera = \"1.0.0\"");
+            sb_push_line(sb, "cadl-scene = \"1.0.0\"");
+            sb_push_line(sb, "cadl-save = \"1.0.0\"");
+            sb_push_line(sb, "cadl-tween = \"1.0.0\"");
+            sb_push_line(sb, "cadl-particles = \"1.0.0\"");
+            file_write(toml_g, sb_to_str(sb));
+            sb_free(sb);
+        }
+
+        let main_g = path_join(path_join(target, "src"), "main.cadl");
+        if !file_exists(main_g) {
+            let sb = sb_with_cap(2048);
+            sb_push_line(sb, "// src/main.cadl - CADL v16.1.0 Game Starter Template");
+            sb_push_line(sb, "// Pre-wired with cadl-input, cadl-camera, cadl-scene, cadl-save, cadl-tween, cadl-particles");
+            sb_push_line(sb, "import \"cadl-input\";");
+            sb_push_line(sb, "import \"cadl-camera\";");
+            sb_push_line(sb, "import \"cadl-scene\";");
+            sb_push_line(sb, "import \"cadl-save\";");
+            sb_push_line(sb, "import \"cadl-tween\";");
+            sb_push_line(sb, "import \"cadl-particles\";");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "fn main() -> i32 {");
+            sb_push_line(sb, "    input_reset();");
+            sb_push_line(sb, "    cam_reset();");
+            sb_push_line(sb, "    scene_reset();");
+            sb_push_line(sb, "    tween_reset();");
+            sb_push_line(sb, "    pt_reset();");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "    // 1. Bind action-mapped controls (keyboard + coyote/buffer)");
+            sb_push_line(sb, "    input_bind_key(\"move_x\", 68, 1.0);");
+            sb_push_line(sb, "    input_bind_key(\"move_x\", 65, -1.0);");
+            sb_push_line(sb, "    input_bind_key(\"jump\", 32, 1.0);");
+            sb_push_line(sb, "    input_set_buffer(\"jump\", 0.15);");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "    // 2. Scene stack (Title -> Gameplay)");
+            sb_push_line(sb, "    let sc_title: i32 = scene_register(\"Title\");");
+            sb_push_line(sb, "    let sc_play: i32 = scene_register(\"Gameplay\");");
+            sb_push_line(sb, "    scene_push(sc_title);");
+            sb_push_line(sb, "    scene_replace(sc_play);");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "    // 3. Smooth damped follow camera + trauma shake");
+            sb_push_line(sb, "    let cam: i32 = cam_create_2d(1.777);");
+            sb_push_line(sb, "    cam_set_damping(cam, 8.0);");
+            sb_push_line(sb, "    cam_set_shake_params(cam, 0.4, 2.0);");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "    // 4. Jump squash spring & dust particle emitter");
+            sb_push_line(sb, "    let squash: i32 = spring_create(1.0, 180.0, 14.0);");
+            sb_push_line(sb, "    let dust: i32 = pt_create_emitter(vec3(0.0, 0.0, 0.0), 0.0, 0.5);");
+            sb_push_line(sb, "    pt_set_velocity(dust, vec3(0.0, 2.0, 0.0), 1.2);");
+            sb_push_line(sb, "    pt_set_forces(dust, -4.0, 0.1);");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "    // 5. Fixed-timestep 60Hz game loop simulation (30 frames)");
+            sb_push_line(sb, "    let mut px: f32 = 0.0;");
+            sb_push_line(sb, "    let mut py: f32 = 0.0;");
+            sb_push_line(sb, "    let mut vy: f32 = 0.0;");
+            sb_push_line(sb, "    let mut score: i32 = 0;");
+            sb_push_line(sb, "    let fixed_dt: f32 = 0.0166667;");
+            sb_push_line(sb, "    let mut f: i32 = 0;");
+            sb_push_line(sb, "    while f < 30 {");
+            sb_push_line(sb, "        input_begin_frame(fixed_dt);");
+            sb_push_line(sb, "        input_set_key(68, true);");
+            sb_push_line(sb, "        input_set_key(32, f == 2);");
+            sb_push_line(sb, "        let steps: i32 = scene_step_begin(fixed_dt, fixed_dt, 4);");
+            sb_push_line(sb, "        let mut s: i32 = 0;");
+            sb_push_line(sb, "        while s < steps {");
+            sb_push_line(sb, "            let dt: f32 = hitstop_filter_dt(fixed_dt);");
+            sb_push_line(sb, "            let mx: f32 = input_value(\"move_x\");");
+            sb_push_line(sb, "            px = px + mx * 6.0 * dt;");
+            sb_push_line(sb, "            input_coyote_update(0, py <= 0.001, dt, 0.12);");
+            sb_push_line(sb, "            if input_buffered(\"jump\") && input_coyote_valid(0) {");
+            sb_push_line(sb, "                input_consume_buffer(\"jump\");");
+            sb_push_line(sb, "                input_coyote_consume(0);");
+            sb_push_line(sb, "                vy = 8.5;");
+            sb_push_line(sb, "                score = score + 100;");
+            sb_push_line(sb, "                spring_impulse(squash, -4.0);");
+            sb_push_line(sb, "                cam_add_trauma(cam, 0.35);");
+            sb_push_line(sb, "                pt_set_pos(dust, vec3(px, py, 0.0));");
+            sb_push_line(sb, "                pt_burst(dust, 12);");
+            sb_push_line(sb, "            }");
+            sb_push_line(sb, "            vy = vy - 20.0 * dt;");
+            sb_push_line(sb, "            py = py + vy * dt;");
+            sb_push_line(sb, "            if py < 0.0 { py = 0.0; vy = 0.0; }");
+            sb_push_line(sb, "            spring_update(squash, dt);");
+            sb_push_line(sb, "            pt_step(dt);");
+            sb_push_line(sb, "            cam_set_target(cam, vec3(px, py, 0.0));");
+            sb_push_line(sb, "            cam_update(cam, dt);");
+            sb_push_line(sb, "            scene_update(dt);");
+            sb_push_line(sb, "            s = s + 1;");
+            sb_push_line(sb, "        }");
+            sb_push_line(sb, "        f = f + 1;");
+            sb_push_line(sb, "    }");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "    // 6. Save player progress to slot 1");
+            sb_push_line(sb, "    save_begin(1);");
+            sb_push_line(sb, "    save_set_int(\"score\", score);");
+            sb_push_line(sb, "    save_set_vec3(\"player_pos\", vec3(px, py, 0.0));");
+            sb_push_line(sb, "    save_write_json(\"save_slot_1.json\");");
+            sb_push_line(sb, "");
+            sb_push(sb, "    println(\"["); sb_push(sb, proj_name); sb_push_line(sb, "] Game loop ready!\");");
+            sb_push_line(sb, "    println(str_concat(\"  scene=\", scene_name(scene_current())));");
+            sb_push_line(sb, "    println(str_concat(\"  score=\", to_str(score)));");
+            sb_push_line(sb, "    println(str_concat(\"  particles_alive=\", to_str(pt_alive_count())));");
+            sb_push_line(sb, "    return 0;");
+            sb_push_line(sb, "}");
+            file_write(main_g, sb_to_str(sb));
+            sb_free(sb);
+        }
+
+        let test_g = path_join(path_join(target, "tests"), "test_game.cadl");
+        if !file_exists(test_g) {
+            let sb = sb_with_cap(512);
+            sb_push_line(sb, "// tests/test_game.cadl - Run with: cadlc test");
+            sb_push_line(sb, "import \"cadl-scene\";");
+            sb_push_line(sb, "import \"cadl-tween\";");
+            sb_push_line(sb, "");
+            sb_push_line(sb, "fn main() -> i32 {");
+            sb_push_line(sb, "    scene_reset();");
+            sb_push_line(sb, "    let g: i32 = scene_register(\"Gameplay\");");
+            sb_push_line(sb, "    scene_push(g);");
+            sb_push_line(sb, "    assert(scene_current() == g, \"active scene should be Gameplay\");");
+            sb_push_line(sb, "    assert(ease_out_back(1.0) > 0.99, \"ease_out_back(1.0) should approach 1.0\");");
+            sb_push_line(sb, "    return 0;");
+            sb_push_line(sb, "}");
+            file_write(test_g, sb_to_str(sb));
+            sb_free(sb);
+        }
+
+        println(str_concat("[cadlc-native] Initialized game project '", str_concat(proj_name, "' (template: game)")));
+        println("  - cadl.toml (cadl-input, cadl-camera, cadl-scene, cadl-save, cadl-tween, cadl-particles)");
+        println("  - src/main.cadl");
+        println("  - tests/test_game.cadl");
+        return 0;
+    }
 
     let toml_path = path_join(target, "cadl.toml");
     if !file_exists(toml_path) {
@@ -580,7 +753,7 @@ fn write_cadl_lock_entry(mdir: str, pkg_name: str, source: str, tag: str, commit
     }
     let sb = sb_new();
     if str_len(existing) == 0 {
-        sb_push_line(sb, "# Auto-generated by CADL v16.0.0 -- DO NOT EDIT");
+        sb_push_line(sb, "# Auto-generated by CADL v16.1.0 -- DO NOT EDIT");
         sb_push_line(sb, "version = 1");
     } else {
         sb_push(sb, existing);
