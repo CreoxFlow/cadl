@@ -2000,7 +2000,7 @@ int32_t gfx_use_unified_shader(const char *name, const char *vert_src, const cha
     }
 #ifdef _WIN32
     if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUseProgram) {
-        _glUseProgram(_gfx_shaders[handle].gl_prog);
+        _glUseProgram(_gfx_shaders[handle].program);
     }
 #endif
     return handle;
@@ -2009,7 +2009,7 @@ int32_t gfx_use_unified_shader(const char *name, const char *vert_src, const cha
 void gfx_uniform_f32(int32_t handle, const char *uname, float v) {
 #ifdef _WIN32
     if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniform1f && _glGetUniformLocation) {
-        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].program, uname);
         if (loc >= 0) _glUniform1f(loc, v);
     }
 #else
@@ -2020,7 +2020,7 @@ void gfx_uniform_f32(int32_t handle, const char *uname, float v) {
 void gfx_uniform_i32(int32_t handle, const char *uname, int32_t v) {
 #ifdef _WIN32
     if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniform1i && _glGetUniformLocation) {
-        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].program, uname);
         if (loc >= 0) _glUniform1i(loc, v);
     }
 #else
@@ -2035,7 +2035,7 @@ void gfx_uniform_vec2(int32_t handle, const char *uname, float x, float y) {
         static PFN_U2F fn_u2f = NULL;
         if (!fn_u2f) fn_u2f = (PFN_U2F)_gfx_get_proc("glUniform2f");
         if (fn_u2f) {
-            GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+            GLint loc = _glGetUniformLocation(_gfx_shaders[handle].program, uname);
             if (loc >= 0) fn_u2f(loc, x, y);
         }
     }
@@ -2047,7 +2047,7 @@ void gfx_uniform_vec2(int32_t handle, const char *uname, float x, float y) {
 void gfx_uniform_vec3(int32_t handle, const char *uname, float x, float y, float z) {
 #ifdef _WIN32
     if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniform3f && _glGetUniformLocation) {
-        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].program, uname);
         if (loc >= 0) _glUniform3f(loc, x, y, z);
     }
 #else
@@ -2062,7 +2062,7 @@ void gfx_uniform_vec4(int32_t handle, const char *uname, float x, float y, float
         static PFN_U4F fn_u4f = NULL;
         if (!fn_u4f) fn_u4f = (PFN_U4F)_gfx_get_proc("glUniform4f");
         if (fn_u4f) {
-            GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+            GLint loc = _glGetUniformLocation(_gfx_shaders[handle].program, uname);
             if (loc >= 0) fn_u4f(loc, x, y, z, w);
         }
     }
@@ -2074,7 +2074,7 @@ void gfx_uniform_vec4(int32_t handle, const char *uname, float x, float y, float
 void gfx_uniform_mat4(int32_t handle, const char *uname, const float *m16) {
 #ifdef _WIN32
     if (!_gfx_headless && handle >= 0 && handle < GFX_MAX_SHADERS && _gfx_shaders[handle].active && _glUniformMatrix4fv && _glGetUniformLocation) {
-        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].gl_prog, uname);
+        GLint loc = _glGetUniformLocation(_gfx_shaders[handle].program, uname);
         if (loc >= 0) _glUniformMatrix4fv(loc, 1, GL_FALSE, m16);
     }
 #else
