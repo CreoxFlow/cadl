@@ -1,0 +1,5 @@
+[package]
+name = "cadl-jobs"
+version = "1.0.0"
+entry = "src/lib.cadl"
+description = "Work-stealing multi-core job system for parallel SoA updates, particle stepping, and AI flow fields"

@@ -6,6 +6,7 @@ import "typecheck.cadl";
 import "ownership.cadl";
 import "codegen_glsl.cadl";
 import "codegen_hlsl.cadl";
+import "codegen_wgsl.cadl";
 import "codegen_unreal.cadl";
 import "codegen_c.cadl";
 import "project.cadl";
@@ -674,7 +675,7 @@ fn cmd_bench_native(input_file: str, runs: i32, no_cache: bool) -> i32 {
 }
 
 fn print_usage() {
-    println("CADL v17.0.0 Self-Hosted Compiler (cadlc_native)");
+    println("CADL v17.1.0 Self-Hosted Compiler (cadlc_native)");
     println("Usage:");
     println("  cadlc init [name]                     Initialize a CADL project with cadl.toml");
     println("  cadlc new <name> [--template game]    Create a new CADL project directory");
@@ -690,6 +691,8 @@ fn print_usage() {
     println("  cadlc build --unreal <file.cadl> [--out <PluginDir>]");
     println("  cadlc emit-glsl <file.cadl> [--es300]");
     println("  cadlc emit-hlsl <file.cadl> [--usf]");
+    println("  cadlc emit-wgsl <file.cadl> [-o <out.wgsl>]");
+    println("  cadlc emit-vk <file.cadl> [-o <out.comp>]");
     println("  cadlc version");
 }
 
@@ -702,7 +705,7 @@ fn main() -> i32 {
 
     let cmd = cli_args[1];
     if str_eq(cmd, "version") || str_eq(cmd, "--version") {
-        println("cadlc v17.0.0 (self-hosted native CADL compiler)");
+        println("cadlc v17.1.0 (self-hosted native CADL compiler)");
         return 0;
     }
 
@@ -846,6 +849,44 @@ fn main() -> i32 {
             println(glsl_generate_stage(p, sd.vert_fn, 1, es300));
             println(str_concat("// === Shader ", str_concat(sd.name, str_concat(" [", str_concat(prof, "] — FRAGMENT ===")))));
             println(glsl_generate_stage(p, sd.frag_fn, 2, es300));
+        }
+        return 0;
+    }
+
+    if str_eq(cmd, "emit-wgsl") || str_eq(cmd, "emit-vk") {
+        if cli_args.len < 3 {
+            eprintln("error: Usage: cadlc emit-wgsl|emit-vk <file.cadl> [-o <out>]");
+            return 1;
+        }
+        let target = cli_args[2];
+        let out_f = "";
+        let i: i32 = 3;
+        while i < cli_args.len {
+            if str_eq(cli_args[i], "-o") && i + 1 < cli_args.len {
+                out_f = cli_args[i + 1];
+                i = i + 2;
+            } else {
+                i = i + 1;
+            }
+        }
+        let mdir = find_manifest_dir(path_dirname(path_abs(target)));
+        let manifest = manifest_empty();
+        if str_len(mdir) > 0 { manifest = parse_cadl_toml(mdir); }
+        let prog = program_new();
+        let loaded = map<str, i32>();
+        load_module_recursive(prog, target, loaded, manifest);
+        if prog_has_errors(prog) { return 1; }
+        let code = "";
+        if str_eq(cmd, "emit-wgsl") {
+            code = emit_wgsl_program(prog);
+        } else {
+            code = emit_vulkan_compute_glsl(prog);
+        }
+        if str_len(out_f) > 0 {
+            file_write(out_f, code);
+            println(str_concat("[cadlc-native] wrote ", out_f));
+        } else {
+            print(code);
         }
         return 0;
     }

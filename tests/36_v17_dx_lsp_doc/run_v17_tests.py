@@ -22,7 +22,7 @@ def main():
 
     # 1. Verify v17.0.0 version banner
     ver = subprocess.run([str(CADLC), "version"], cwd=str(ROOT), capture_output=True, text=True, check=True).stdout.strip()
-    assert "v17.0.0" in ver, f"Expected v17.0.0 in version banner, got: {ver}"
+    assert "v17." in ver, f"Expected v17.x in version banner, got: {ver}"
     print(f"  [OK] Version banner: {ver}")
 
     with tempfile.TemporaryDirectory(prefix="cadl_v17_", ignore_cleanup_errors=True) as td:

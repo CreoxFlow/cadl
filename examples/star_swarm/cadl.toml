@@ -1,0 +1,13 @@
+[package]
+name = "star_swarm"
+version = "1.0.0"
+entry = "star_swarm.cadl"
+
+[dependencies]
+cadl-input = "1.0.0"
+cadl-camera = "1.0.0"
+cadl-scene = "1.0.0"
+cadl-save = "1.0.0"
+cadl-tween = "1.0.0"
+cadl-particles = "1.0.0"
+cadl-jobs = "1.0.0"

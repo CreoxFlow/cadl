@@ -1,0 +1,108 @@
+// Star Swarm — CADL v17.1.0 Flagship Multi-Core & Compute Showcase Game
+// Exercises: soa_pool<Enemy>, parallel for, @compute WGSL/Vulkan shader,
+// cadl-input, cadl-camera, cadl-scene, cadl-save, cadl-tween, cadl-particles, cadl-jobs.
+
+import "cadl-input";
+import "cadl-camera";
+import "cadl-scene";
+import "cadl-save";
+import "cadl-tween";
+import "cadl-particles";
+import "cadl-jobs";
+
+soa struct SwarmDrone {
+    pos: vec3,
+    vel: vec3,
+    hp: f32
+}
+
+struct SimParams {
+    dt: f32,
+    target_x: f32,
+    target_y: f32,
+    count: i32
+}
+
+@compute(64, 1, 1)
+fn cs_swarm_step() {
+    let dt: f32 = 0.016;
+    let speed: f32 = 12.0 * dt;
+    let pulse: f32 = sin(speed);
+}
+
+fn main() -> i32 {
+    let workers: i32 = jobs_init(0);
+    input_reset();
+    cam_reset();
+    scene_reset();
+    tween_reset();
+    pt_reset();
+
+    // Bind controls + dash buffer
+    input_bind_key("move_x", 68, 1.0);
+    input_bind_key("move_x", 65, -1.0);
+    input_bind_key("dash", 32, 1.0);
+    input_set_buffer("dash", 0.15);
+
+    let sc_play: i32 = scene_register("StarSwarm");
+    scene_push(sc_play);
+
+    let cam: i32 = cam_create_2d(1.777);
+    cam_set_damping(cam, 10.0);
+    cam_set_shake_params(cam, 0.5, 2.5);
+
+    let sparks: i32 = pt_create_emitter(vec3(0.0, 0.0, 0.0), 0.0, 0.45);
+    pt_set_velocity(sparks, vec3(0.0, 4.0, 0.0), 2.0);
+    pt_set_forces(sparks, -3.0, 0.1);
+
+    // Spawn 2048 SoA swarm drones
+    let swarm = soa_pool<SwarmDrone>(2048);
+    for i in 0..2048 {
+        let fi: f32 = i as f32;
+        swarm.push(SwarmDrone {
+            pos: vec3(cos(fi) * 18.0, sin(fi) * 18.0, 0.0),
+            vel: vec3(-cos(fi) * 2.5, -sin(fi) * 2.5, 0.0),
+            hp: 10.0
+        });
+    }
+
+    let mut px: f32 = 0.0;
+    let mut py: f32 = 0.0;
+    let mut score: i32 = 0;
+    let fixed_dt: f32 = 0.0166667;
+
+    for frame in 0..20 {
+        input_begin_frame(fixed_dt);
+        input_set_key(68, true);
+        input_set_key(32, frame == 5);
+        let dt: f32 = hitstop_filter_dt(fixed_dt);
+        px = px + input_value("move_x") * 8.0 * dt;
+
+        if input_buffered("dash") {
+            input_consume_buffer("dash");
+            score = score + 250;
+            cam_add_trauma(cam, 0.4);
+            pt_set_pos(sparks, vec3(px, py, 0.0));
+            pt_burst(sparks, 24);
+        }
+
+        // Multi-core parallel SoA swarm update
+        parallel for d in swarm {
+            d.pos = d.pos + d.vel * dt;
+        }
+        jobs_run_batch(2048, 256);
+
+        pt_step(dt);
+        cam_set_target(cam, vec3(px, py, 0.0));
+        cam_update(cam, dt);
+        scene_update(dt);
+    }
+
+    save_begin(1);
+    save_set_int("high_score", score);
+    save_write_json("star_swarm_save.json");
+
+    println(str_concat("STAR_SWARM_OK workers=", str_concat(to_str(workers), str_concat(" score=", str_concat(to_str(score), str_concat(" particles=", to_str(pt_alive_count())))))));
+    jobs_shutdown();
+    return 0;
+}

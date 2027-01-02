@@ -660,6 +660,13 @@ fn parse_stmt(ps: Parser) -> i32 {
         return prog_add_node(ps.prog, n);
     }
 
+    let is_parallel_for = false;
+    if t.kind == TokKind::TK_IDENT && str_eq(t.text, "parallel") && p_peek_at(ps, 1).kind == TokKind::TK_FOR {
+        is_parallel_for = true;
+        p_advance(ps);
+        t = p_peek(ps);
+    }
+
     if t.kind == TokKind::TK_FOR {
         p_advance(ps);
         let vtok = p_expect(ps, TokKind::TK_IDENT, "loop variable");
@@ -670,6 +677,7 @@ fn parse_stmt(ps: Parser) -> i32 {
             let body = parse_block(ps);
             let n = make_node(NodeKind::ND_FOR_RANGE, t.file, t.line, t.col);
             n.name = vtok.text;
+            if is_parallel_for { n.op = "parallel"; }
             n.left = first;
             n.right = end_e;
             n.extra = body;
@@ -678,6 +686,7 @@ fn parse_stmt(ps: Parser) -> i32 {
             let body = parse_block(ps);
             let n = make_node(NodeKind::ND_FOR_IN, t.file, t.line, t.col);
             n.name = vtok.text;
+            if is_parallel_for { n.op = "parallel"; }
             n.left = first;
             n.right = body;
             return prog_add_node(ps.prog, n);
@@ -917,8 +926,16 @@ fn parse_top_level(ps: Parser) {
                 shader_stage = 1;
             } else if str_eq(attr.text, "fragment") {
                 shader_stage = 2;
+            } else if str_eq(attr.text, "compute") {
+                shader_stage = 3;
+                if p_match(ps, TokKind::TK_LPAREN) {
+                    while !p_check(ps, TokKind::TK_RPAREN) && !p_check(ps, TokKind::TK_EOF) {
+                        p_advance(ps);
+                    }
+                    p_expect(ps, TokKind::TK_RPAREN, "')'");
+                }
             } else {
-                prog_error(ps.prog, "E0101", str_concat("Unknown attribute '@", str_concat(attr.text, "'")), attr.file, attr.line, attr.col, "supported attributes: @persist, @export, @repr(C), @vertex, @fragment");
+                prog_error(ps.prog, "E0101", str_concat("Unknown attribute '@", str_concat(attr.text, "'")), attr.file, attr.line, attr.col, "supported attributes: @persist, @export, @repr(C), @vertex, @fragment, @compute");
             }
             t = p_peek(ps);
         }

@@ -1,0 +1,28 @@
+// cadl-jobs v1.0.0 — Official CADL Work-Stealing Multi-Core Job System Package
+
+import "c:../include/cadl_jobs.h";
+
+extern fn cadl_jobs_init(num_workers: i32) -> i32;
+extern fn cadl_jobs_shutdown();
+extern fn cadl_jobs_worker_count() -> i32;
+extern fn cadl_jobs_cpu_count() -> i32;
+extern fn cadl_jobs_run_batch(total_items: i32, chunk_size: i32) -> i32;
+extern fn cadl_jobs_last_chunks_stolen() -> i32;
+extern fn cadl_jobs_last_items_done() -> i32;
+
+/// Initialize the work-stealing job pool (pass 0 to auto-detect CPU cores).
+pub fn jobs_init(num_workers: i32) -> i32 { return cadl_jobs_init(num_workers); }
+/// Shut down the work-stealing job pool and release locks.
+pub fn jobs_shutdown() { cadl_jobs_shutdown(); }
+/// Return active worker thread count.
+pub fn jobs_worker_count() -> i32 { return cadl_jobs_worker_count(); }
+/// Return hardware logical CPU core count.
+pub fn jobs_cpu_count() -> i32 { return cadl_jobs_cpu_count(); }
+/// Dispatch a dynamic work-stealing batch across all worker threads.
+pub fn jobs_run_batch(total_items: i32, chunk_size: i32) -> i32 {
+    return cadl_jobs_run_batch(total_items, chunk_size);
+}
+/// Return total dynamic chunks stolen in the previous batch.
+pub fn jobs_last_chunks_stolen() -> i32 { return cadl_jobs_last_chunks_stolen(); }
+/// Return total items completed in the previous batch.
+pub fn jobs_last_items_done() -> i32 { return cadl_jobs_last_items_done(); }

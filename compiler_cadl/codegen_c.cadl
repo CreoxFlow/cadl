@@ -1222,6 +1222,11 @@ fn cg_emit_stmt(p: Program, sb: ptr, id: i32, depth: i32, loop_counter: vec<i32>
     if n.kind == NodeKind::ND_FOR_RANGE {
         let lid = loop_counter[0];
         loop_counter[0] = lid + 1;
+        if str_eq(n.op, "parallel") {
+            sb_push_line(sb, "#if defined(_OPENMP)");
+            sb_push_line(sb, "#pragma omp parallel for schedule(guided)");
+            sb_push_line(sb, "#endif");
+        }
         cg_indent(sb, depth);
         sb_push(sb, "for (int32_t ");
         sb_push(sb, n.name);
@@ -1273,6 +1278,11 @@ fn cg_emit_stmt(p: Program, sb: ptr, id: i32, depth: i32, loop_counter: vec<i32>
                 } else {
                     cg_indent(sb, depth + 1); sb_push(sb, cg_c_type(fd.type_name)); sb_push(sb, " * CADL_RESTRICT "); sb_push(sb, pfx); sb_push(sb, fd.name); sb_push(sb, " = _cadl_it_"); sb_push_i32(sb, lid); sb_push(sb, "->"); sb_push(sb, fd.name); sb_push_line(sb, ";");
                 }
+            }
+            if str_eq(n.op, "parallel") {
+                sb_push_line(sb, "#if defined(_OPENMP)");
+                sb_push_line(sb, "#pragma omp parallel for schedule(guided)");
+                sb_push_line(sb, "#endif");
             }
             sb_push_line(sb, "#if defined(__GNUC__) && !defined(__TINYC__)");
             sb_push_line(sb, "CADL_IVDEP");

@@ -1,188 +1,195 @@
 {
   "registry": "CreoxFlow/cadl-packages",
-  "version": "17.0.0",
+  "version": "17.1.0",
   "packages": {
     "cadl-gfx": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-gfx",
       "description": "OpenGL 3.3 Core 3D renderer with instancing, PBR, shadow mapping, and sky dome"
     },
     "cadl-assets": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-assets",
       "description": "cgltf (glTF/GLB), stb_image, stb_truetype, and miniaudio 3D spatial audio"
     },
     "cadl-physics": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-physics",
       "description": "Box2D v3-style 2D rigid bodies/sensors/raycasts plus JoltC-compatible 3D physics"
     },
     "cadl-net": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-net",
       "description": "ENet-compatible reliable/unreliable UDP and GGPO rollback netcode helper"
     },
     "cadl-ui": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-ui",
       "description": "Immediate-mode GPU flexbox UI for in-game HUDs and lightweight native desktop apps"
     },
     "cadl-input": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-input",
       "description": "Action-mapped keyboard/mouse/gamepad input with deadzones, input buffering, and coyote-time helpers"
     },
     "cadl-camera": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-camera",
       "description": "2D follow and 3D FPS/orbit/top-down cameras with damping, trauma screen shake, frustum culling, and raycasts"
     },
     "cadl-scene": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-scene",
       "description": "Scene & state stack (Title/Gameplay/Pause/GameOver), fade transitions, fixed-timestep loop, and @persist hot-reload state"
     },
     "cadl-save": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-save",
       "description": "Save slots, settings files, JSON & compressed binary serialization with checksums and schema-version migration"
     },
     "cadl-tween": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-tween",
       "description": "Easing curves, chained timelines, spring dampers, and hitstop/cooldown timers"
     },
     "cadl-particles": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-particles",
       "description": "SoA-backed particle emitters (bursts, trails, sparks, smoke, weather) with color/size curves and attractors"
     },
     "cadl-anim": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-anim",
       "description": "2D sprite-sheet state machines plus 3D glTF skeletal blending and 2-bone / FABRIK inverse kinematics"
     },
     "cadl-debug": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-debug",
       "description": "Toggleable F3 debug overlay with 3D wireframe gizmos, live variable sliders, FPS/frame-time graph, and dev console"
     },
     "cadl-tilemap": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-tilemap",
       "description": "Direct Tiled (.tmj) and LDtk (.ldtk) map loader with greedy collision boxes and entity spawn extraction"
     },
     "cadl-noise": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-noise",
       "description": "Perlin 2D/3D, Simplex 2D, Worley/Voronoi cellular noise, fBm, ridged, and domain-warped noise"
     },
     "cadl-ai": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-ai",
       "description": "A* grid pathfinding, O(1) swarm flow fields, steering/boids helpers, and lightweight behavior trees"
     },
     "cadl-spatial": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-spatial",
       "description": "2D spatial hash grids, 2D quadtrees, and 3D BVH broadphase for instant radius, AABB, and raycast queries"
     },
     "cadl-dialogue": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-dialogue",
       "description": "Branching dialogue trees, multi-locale string tables, typewriter text timing, and quest/world flag tracking"
     },
     "cadl-synth": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-synth",
       "description": "Real-time procedural SFX & retro audio DSP (oscillators, ADSR, LPF, pitch-jitter presets) exporting WAV for cadl-assets"
     },
     "cadl-pack": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-pack",
       "description": "Virtual filesystem and .pak asset bundler with RLE compression, XOR encryption, and FNV-1a checksums"
     },
     "cadl-achievements": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-achievements",
       "description": "Local achievement/stats tracker and sorted leaderboard JSON store with a Steamworks/itch.io C ABI seam"
     },
     "cadl-crypto": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-crypto",
       "description": "FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, RFC 8439 ChaCha20 stream cipher, Base64, constant-time compare, and random hex tokens"
     },
     "cadl-http": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-http",
       "description": "HTTP/1.1 request/response builder and parser with case-insensitive headers, query strings, and :param REST routing"
     },
     "cadl-ws": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-ws",
       "description": "RFC 6455 WebSocket handshake (SHA-1 + Base64 Sec-WebSocket-Accept) and masked/unmasked frame encoder/decoder"
     },
     "cadl-sqlite": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-sqlite",
       "description": "Embedded relational SQL engine (CREATE, INSERT, SELECT/WHERE/ORDER BY/LIMIT, UPDATE, DELETE, transactions, .cdb disk persistence)"
     },
     "cadl-cli": {
       "version": "1.0.0",
       "git": "https://github.com/CreoxFlow/cadl",
-      "tag": "v17.0.0",
+      "tag": "v17.1.0",
       "subdir": "packages/cadl-cli",
       "description": "Native CLI framework with subcommand/flag/positional parser, ANSI terminal styling, auto-aligned ASCII tables, and progress bars"
+    },
+    "cadl-jobs": {
+      "version": "1.0.0",
+      "git": "https://github.com/CreoxFlow/cadl",
+      "tag": "v17.1.0",
+      "subdir": "packages/cadl-jobs",
+      "description": "Work-stealing multi-core job system for parallel SoA updates, particle stepping, and AI flow fields"
     }
   }
 }
